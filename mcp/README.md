@@ -52,30 +52,19 @@ Then ask things like *"analyse my workspace"*, *"what should I do next?"* or
 ## On your phone
 
 Claude's mobile app cannot start a local process, but it can use a **custom
-connector** — a public HTTPS URL. Add one on claude.ai (web) and it shows up in
-the phone app on the same account.
+connector**: a public HTTPS URL. The deployed app serves the same tools at
+`/api/mcp/<MCP_TOKEN>`, so nothing else needs hosting.
 
-1. Serve the tools over HTTP (`MCP_TOKEN` lives in `.env.local`):
+1. In Vercel → the project → **Settings → Environment Variables**, add
+   `MCP_TOKEN` (generate with `openssl rand -hex 32`), plus optionally
+   `MEETUP_MEMBER_EMAIL` and `MEETUP_WORKSPACE`. Redeploy.
+2. On claude.ai → **Settings → Connectors → Add custom connector**, paste
+   `https://meetup.vercel.app/api/mcp/<MCP_TOKEN>`.
+3. In the Claude app on your phone, enable *meetup* from a chat's tools menu.
 
-   ```bash
-   npm run mcp:http
-   ```
-
-   It listens on `:8787` (override with `PORT`) at `/mcp/<MCP_TOKEN>`. Every
-   other path is a 404.
-
-2. Give it a public HTTPS address — either:
-   - **From this Mac** (works while the Mac is awake):
-     `cloudflared tunnel --url http://localhost:8787` prints a
-     `https://….trycloudflare.com` address. It changes on every restart.
-   - **Always on**: deploy the repo to any Node host (Render, Railway, Fly)
-     with start command `npm run mcp:http` and `DATABASE_URL`, `MCP_TOKEN`
-     (and optionally `MEETUP_MEMBER_EMAIL`, `MEETUP_WORKSPACE`) set.
-
-3. On claude.ai → **Settings → Connectors → Add custom connector**, paste
-   `https://<your-address>/mcp/<MCP_TOKEN>`. Open the Claude app on your phone
-   and enable *meetup* in a chat's tools menu.
+Until `MCP_TOKEN` is set the route answers 404 to everything, as it does for a
+wrong token.
 
 Treat the full URL like a password: anyone holding it can read every task, and
 can change them if `MEETUP_MEMBER_EMAIL` is set. To revoke it, change
-`MCP_TOKEN` and restart.
+`MCP_TOKEN` and redeploy.
