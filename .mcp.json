@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "meetup": {
+      "command": "npx",
+      "args": ["tsx", "mcp/server.mts"]
+    }
+  }
+}
