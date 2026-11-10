@@ -12,13 +12,17 @@ priority, so its answers agree with the board.
 | `what_should_i_do_next` | One person's open tasks in Smart order, split into "do now" and "waiting on something". |
 | `list_tasks` | Filter by owner, status, section or text; ranked, with a reason for each rank. |
 | `get_task` | One task in full: document, steps, dependencies, discussion, history. |
-| `update_task` | Change status, priority, owner or deadline. Logged in the activity feed. |
+| `create_task` | New task with document, owner, people on it, section, status, priority, deadline, labels and steps. |
+| `update_task` | Change any of those fields; only what is passed changes. |
+| `delete_task` | Delete a task for good. |
+| `add_steps` | Append checklist steps. |
+| `update_step` | Tick, rename, reassign or delete a step. |
 | `add_comment` | Post in a task's discussion. |
 
 ## Environment
 
 - `MEETUP_MEMBER_EMAIL` — who you are. Defaults `what_should_i_do_next` to you
-  and switches on the two write tools, which act as this member. Leave it out
+  and switches on the write tools, which act as this member. Leave it out
   and the server is read-only.
 - `MEETUP_WORKSPACE` — default workspace name or id, so you need not name it
   in every question.

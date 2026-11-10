@@ -31,7 +31,8 @@ import {
   unmetDependencies,
 } from "@/shared/domain/priority";
 import { buildRecommendations } from "@/shared/domain/recommendations";
-import { TASK_PRIORITIES, type TaskView } from "@/shared/domain/types";
+import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtasks";
+import { TASK_CATEGORIES, TASK_PRIORITIES, type TaskView } from "@/shared/domain/types";
 
 const dictionary = getDictionary("en");
 const t = (key: Parameters<typeof translate>[2], vars?: Parameters<typeof translate>[3]) =>
@@ -159,6 +160,40 @@ async function statusNames(workspaceId: string): Promise<Map<string, string>> {
   for (const key of ["TODO", "IN_PROGRESS", "BLOCKED", "COMPLETED"]) if (!names.has(key)) names.set(key, key);
   return names;
 }
+
+/** A status key from its key or label, as a person would type either. */
+function resolveStatus(statuses: Map<string, string>, ref: string): string {
+  const q = ref.toLowerCase();
+  const key = [...statuses].find(([k, label]) => k.toLowerCase() === q || label.toLowerCase() === q)?.[0];
+  if (!key) throw new Error(`No status "${ref}". Known: ${[...statuses.values()].join(", ")}.`);
+  return key;
+}
+
+/** A section id from its name; null for "none" / "No section". */
+async function resolveSection(workspaceId: string, ref: string): Promise<{ id: string; name: string } | null> {
+  const q = ref.toLowerCase();
+  if (q === "none" || q === "no section") return null;
+  const spaces = await db.space.findMany({ where: { workspaceId }, select: { id: true, name: true } });
+  const hit = spaces.find((s) => s.id === ref || s.name.toLowerCase() === q);
+  if (!hit) throw new Error(`No section "${ref}". Known: ${spaces.map((s) => s.name).join(", ") || "none yet"}.`);
+  return hit;
+}
+
+/** `yyyy-MM-dd` to noon UTC, as the app stores it, so the calendar date holds in every timezone. */
+function parseDue(value: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) throw new Error("Dates must be yyyy-MM-dd.");
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
+}
+
+/** Distinct members, never including the owner — the app's rule for co-assignees. */
+async function resolveAssignees(workspaceId: string, refs: string[], ownerId: string | null): Promise<string[]> {
+  const ids = await Promise.all(refs.map(async (ref) => (await resolveMember(workspaceId, ref)).id));
+  return [...new Set(ids)].filter((id) => id !== ownerId);
+}
+
+const titleArg = z.string().trim().min(3).max(200);
+const stepsArg = z.array(z.string().trim().min(1).max(SUBTASK_TITLE_MAX)).max(MAX_SUBTASKS_PER_TASK);
 
 /** The compact shape Claude reasons over: enough to rank, not the whole document. */
 function brief(task: TaskView, now: Date, statuses: Map<string, string>) {
@@ -311,7 +346,7 @@ export function buildMcpServer() {
         createdAt: task.createdAt,
         fromMeeting: task.sourceMeeting?.title ?? null,
         document: task.description,
-        steps: task.subtasks.map((s) => ({ title: s.title, done: s.done, assignee: s.assignee?.name ?? null })),
+        steps: task.subtasks.map((s) => ({ id: s.id, title: s.title, done: s.done, assignee: s.assignee?.name ?? null })),
         discussion: comments.map((c) => ({
           by: c.kind === "AI_ANSWER" ? "assistant" : (c.author?.user.name ?? "someone"),
           at: c.createdAt.toISOString(),
@@ -431,104 +466,351 @@ export function buildMcpServer() {
     return resolveMember(workspaceId, email);
   }
 
+  type Entry = { type: ActivityType; summary: string; metadata?: Record<string, unknown> };
+
+  async function logAll(workspaceId: string, actorId: string, taskId: string | null, entries: Entry[]) {
+    await db.activityEvent.createMany({
+      data: entries.map((e) => ({
+        workspaceId,
+        actorMemberId: actorId,
+        taskId,
+        type: e.type,
+        summary: e.summary,
+        metadata: (e.metadata ?? undefined) as never,
+      })),
+    });
+  }
+
+  async function findTask(taskId: string) {
+    const task = await db.task.findUnique({
+      where: { id: taskId },
+      select: {
+        id: true,
+        workspaceId: true,
+        title: true,
+        description: true,
+        status: true,
+        priority: true,
+        category: true,
+        labels: true,
+        ownerMemberId: true,
+        spaceId: true,
+        dueDate: true,
+        assignees: { select: { memberId: true } },
+      },
+    });
+    if (!task) throw new Error(`No task ${taskId}.`);
+    return task;
+  }
+
+  /** The task as the read tools show it, so a write answers with the result. */
+  async function taskBrief(workspaceId: string, taskId: string) {
+    const [task] = await loadTasks(workspaceId, { id: taskId });
+    return brief(task, new Date(), await statusNames(workspaceId));
+  }
+
+  server.registerTool(
+    "create_task",
+    {
+      description:
+        "Create a task, optionally with a document, owner, people on it, section, deadline and steps. Recorded in the activity feed as the configured member. Check list_workspaces for member and section names first.",
+      inputSchema: {
+        workspace: workspaceArg,
+        title: titleArg,
+        description: z.string().max(50_000).optional().describe("The task's document, in Markdown."),
+        owner: z.string().optional().describe('Member name, email or id; "me" for the configured member. Unassigned if omitted.'),
+        assignees: z.array(z.string()).optional().describe("Other people on the task, beside the owner."),
+        section: z.string().optional().describe("Section name. No section if omitted."),
+        status: z.string().optional().describe("Status key or label. Default TODO."),
+        priority: z.enum(TASK_PRIORITIES).optional().describe("Default MEDIUM."),
+        category: z.enum(TASK_CATEGORIES).optional().describe("Default GENERAL."),
+        labels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+        dueDate: z.string().optional().describe("yyyy-MM-dd."),
+        estimateMinutes: z.number().int().positive().max(100_000).optional(),
+        steps: stepsArg.optional().describe("Checklist steps, in the order they are worked down."),
+      },
+    },
+    async (args) => {
+      const ws = await resolveWorkspace(args.workspace);
+      const actor = await actorFor(ws.id);
+      const owner = args.owner
+        ? args.owner.toLowerCase() === "me"
+          ? actor
+          : await resolveMember(ws.id, args.owner)
+        : null;
+      const assignees = await resolveAssignees(ws.id, args.assignees ?? [], owner?.id ?? null);
+      const section = args.section ? await resolveSection(ws.id, args.section) : null;
+      const status = args.status ? resolveStatus(await statusNames(ws.id), args.status) : "TODO";
+      const steps = args.steps ?? [];
+
+      const created = await db.task.create({
+        data: {
+          workspaceId: ws.id,
+          title: args.title,
+          description: args.description?.trim() || null,
+          ownerMemberId: owner?.id ?? null,
+          assignees: { create: assignees.map((memberId) => ({ memberId })) },
+          spaceId: section?.id ?? null,
+          creatorMemberId: actor.id,
+          status,
+          priority: args.priority ?? "MEDIUM",
+          category: args.category ?? "GENERAL",
+          labels: args.labels ?? [],
+          dueDate: args.dueDate ? parseDue(args.dueDate) : null,
+          estimateMinutes: args.estimateMinutes ?? null,
+          // A person asked for it, through Claude: a commitment, not a proposal.
+          confirmedByHuman: true,
+          completedAt: status === "COMPLETED" ? new Date() : null,
+          subtasks: { create: steps.map((title, index) => ({ title, position: (index + 1) * 100 })) },
+        },
+        select: { id: true },
+      });
+
+      await logAll(ws.id, actor.id, created.id, [
+        {
+          type: "TASK_CREATED",
+          summary: steps.length > 0 ? `created “${args.title}” with ${steps.length} steps` : `created “${args.title}”`,
+        },
+      ]);
+      return json({ created: true, as: actor.user.name, task: await taskBrief(ws.id, created.id) });
+    },
+  );
+
   server.registerTool(
     "update_task",
     {
       description:
-        "Change a task's status, priority, owner or deadline. Recorded in the activity feed as the configured member. Confirm with the user before calling.",
+        "Change any field of a task: title, document, status, priority, owner, people on it, section, labels, deadline. Only the fields passed change. Recorded in the activity feed as the configured member.",
       inputSchema: {
         taskId: z.string(),
+        title: titleArg.optional(),
+        description: z.string().max(50_000).optional().describe('Replaces the whole document (Markdown); "" clears it.'),
         status: z.string().optional().describe("Status key or label."),
         priority: z.enum(TASK_PRIORITIES).optional(),
-        owner: z.string().optional().describe('Member name, email or id; "none" to unassign.'),
+        category: z.enum(TASK_CATEGORIES).optional(),
+        owner: z.string().optional().describe('Member name, email or id; "me" for the configured member; "none" to unassign.'),
+        assignees: z.array(z.string()).optional().describe("Replaces the other people on the task; [] clears them."),
+        section: z.string().optional().describe('Section name, or "none".'),
+        labels: z.array(z.string().trim().min(1).max(40)).max(20).optional().describe("Replaces the labels."),
         dueDate: z.string().optional().describe('yyyy-MM-dd, or "none" to clear.'),
       },
     },
     async (args) => {
-      const before = await db.task.findUnique({
-        where: { id: args.taskId },
-        select: { workspaceId: true, title: true, status: true, priority: true, ownerMemberId: true, dueDate: true },
-      });
-      if (!before) throw new Error(`No task ${args.taskId}.`);
+      const before = await findTask(args.taskId);
       const actor = await actorFor(before.workspaceId);
-      const statuses = await statusNames(before.workspaceId);
-      const data: Record<string, unknown> = { confirmedByHuman: true, needsReview: false };
-      const entries: { type: ActivityType; summary: string; metadata?: Record<string, unknown> }[] = [];
+      const data: Record<string, unknown> = {};
+      const entries: Entry[] = [];
+      const title = before.title;
 
-      if (args.status) {
-        const q = args.status.toLowerCase();
-        const key = [...statuses].find(([k, label]) => k.toLowerCase() === q || label.toLowerCase() === q)?.[0];
-        if (!key) throw new Error(`No status "${args.status}". Known: ${[...statuses.values()].join(", ")}.`);
+      if (args.title !== undefined && args.title !== before.title) {
+        data.title = args.title;
+        entries.push({ type: "TASK_UPDATED", summary: `renamed “${title}” to “${args.title}”` });
+      }
+      if (args.description !== undefined && (args.description.trim() || null) !== before.description) {
+        data.description = args.description.trim() || null;
+        entries.push({ type: "TASK_UPDATED", summary: `edited the document of “${title}”` });
+      }
+      if (args.status !== undefined) {
+        const statuses = await statusNames(before.workspaceId);
+        const key = resolveStatus(statuses, args.status);
         if (key !== before.status) {
           data.status = key;
           data.completedAt = key === "COMPLETED" ? new Date() : null;
           entries.push(
             key === "COMPLETED"
-              ? { type: "TASK_COMPLETED", summary: `completed “${before.title}”` }
+              ? { type: "TASK_COMPLETED", summary: `completed “${title}”` }
               : before.status === "COMPLETED"
-                ? { type: "TASK_REOPENED", summary: `reopened “${before.title}” as ${statuses.get(key)}` }
+                ? { type: "TASK_REOPENED", summary: `reopened “${title}” as ${statuses.get(key)}` }
                 : {
                     type: "TASK_STATUS_CHANGED",
-                    summary: `moved “${before.title}” to ${statuses.get(key)}`,
+                    summary: `moved “${title}” to ${statuses.get(key)}`,
                     metadata: { field: "status", from: before.status, to: key },
                   },
           );
         }
       }
-      if (args.priority && args.priority !== before.priority) {
+      if (args.priority !== undefined && args.priority !== before.priority) {
         data.priority = args.priority;
         entries.push({
           type: "TASK_PRIORITY_CHANGED",
-          summary: `set “${before.title}” to ${args.priority.toLowerCase()} priority`,
+          summary: `set “${title}” to ${args.priority.toLowerCase()} priority`,
           metadata: { field: "priority", from: before.priority, to: args.priority },
         });
       }
-      if (args.owner) {
-        const next = args.owner === "none" ? null : await resolveMember(before.workspaceId, args.owner);
-        if ((next?.id ?? null) !== before.ownerMemberId) {
-          data.ownerMemberId = next?.id ?? null;
-          // The owner is never also a co-assignee.
-          if (next) await db.taskAssignee.deleteMany({ where: { taskId: args.taskId, memberId: next.id } });
+      if (args.category !== undefined && args.category !== before.category) {
+        data.category = args.category;
+        entries.push({ type: "TASK_UPDATED", summary: `filed “${title}” as ${args.category.toLowerCase()}` });
+      }
+
+      let ownerAfter = before.ownerMemberId;
+      if (args.owner !== undefined) {
+        const q = args.owner.toLowerCase();
+        const next = q === "none" ? null : q === "me" ? actor : await resolveMember(before.workspaceId, args.owner);
+        ownerAfter = next?.id ?? null;
+        if (ownerAfter !== before.ownerMemberId) {
+          data.ownerMemberId = ownerAfter;
           entries.push({
             type: "TASK_OWNER_CHANGED",
-            summary: next ? `reassigned “${before.title}” to ${next.user.name}` : `unassigned “${before.title}”`,
-            metadata: { field: "owner", from: before.ownerMemberId, to: next?.id ?? null },
+            summary: next ? `reassigned “${title}” to ${next.user.name}` : `unassigned “${title}”`,
+            metadata: { field: "owner", from: before.ownerMemberId, to: ownerAfter },
           });
         }
       }
-      if (args.dueDate) {
-        let next: Date | null = null;
-        if (args.dueDate !== "none") {
-          const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(args.dueDate.trim());
-          if (!match) throw new Error("dueDate must be yyyy-MM-dd.");
-          // Noon UTC, as the app stores it, so the calendar date holds in every timezone.
-          next = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
+      // The owner is never also a co-assignee, whichever side of the pair changed.
+      const assigneesBefore = before.assignees.map((a) => a.memberId);
+      const assigneesAfter =
+        args.assignees !== undefined
+          ? await resolveAssignees(before.workspaceId, args.assignees, ownerAfter)
+          : assigneesBefore.filter((id) => id !== ownerAfter);
+      if (
+        assigneesAfter.length !== assigneesBefore.length ||
+        assigneesAfter.some((id) => !assigneesBefore.includes(id))
+      ) {
+        data.assignees = { deleteMany: {}, create: assigneesAfter.map((memberId) => ({ memberId })) };
+        entries.push({
+          type: "TASK_OWNER_CHANGED",
+          summary: `changed who is on “${title}”`,
+          metadata: { field: "assignees", from: assigneesBefore, to: assigneesAfter },
+        });
+      }
+
+      if (args.section !== undefined) {
+        const section = await resolveSection(before.workspaceId, args.section);
+        if ((section?.id ?? null) !== before.spaceId) {
+          data.spaceId = section?.id ?? null;
+          entries.push({
+            type: "TASK_UPDATED",
+            summary: section ? `filed “${title}” under ${section.name}` : `took “${title}” out of its section`,
+            metadata: { field: "space", from: before.spaceId, to: section?.id ?? null },
+          });
         }
+      }
+      if (args.labels !== undefined) {
+        const labels = [...new Set(args.labels)];
+        if (labels.join("\n") !== before.labels.join("\n")) {
+          data.labels = labels;
+          entries.push({ type: "TASK_UPDATED", summary: `relabelled “${title}”` });
+        }
+      }
+      if (args.dueDate !== undefined) {
+        const next = args.dueDate === "none" ? null : parseDue(args.dueDate);
         if ((before.dueDate?.getTime() ?? null) !== (next?.getTime() ?? null)) {
           data.dueDate = next;
           entries.push({
             type: "TASK_DUE_DATE_CHANGED",
-            summary: next
-              ? `moved “${before.title}” to ${next.toISOString().slice(0, 10)}`
-              : `removed the deadline on “${before.title}”`,
+            summary: next ? `moved “${title}” to ${next.toISOString().slice(0, 10)}` : `removed the deadline on “${title}”`,
             metadata: { field: "dueDate", to: next?.toISOString() ?? null },
           });
         }
       }
 
       if (entries.length === 0) return json({ changed: false, message: "Nothing to change." });
-      await db.task.update({ where: { id: args.taskId }, data });
-      await db.activityEvent.createMany({
-        data: entries.map((e) => ({
-          workspaceId: before.workspaceId,
-          actorMemberId: actor.id,
-          taskId: args.taskId,
-          type: e.type,
-          summary: e.summary,
-          metadata: (e.metadata ?? undefined) as never,
+      // A person touched it, so it is a confirmed commitment and the review has happened.
+      await db.task.update({ where: { id: before.id }, data: { ...data, confirmedByHuman: true, needsReview: false } });
+      await logAll(before.workspaceId, actor.id, before.id, entries);
+      return json({ changed: true, as: actor.user.name, did: entries.map((e) => e.summary), task: await taskBrief(before.workspaceId, before.id) });
+    },
+  );
+
+  server.registerTool(
+    "delete_task",
+    {
+      description:
+        "Permanently delete a task with its steps, discussion and files. Cannot be undone — always confirm the exact task with the user first.",
+      inputSchema: { taskId: z.string() },
+    },
+    async ({ taskId }) => {
+      const task = await findTask(taskId);
+      const actor = await actorFor(task.workspaceId);
+      await db.task.delete({ where: { id: task.id } });
+      // No taskId on the entry: the row is gone and the foreign key would cascade it away.
+      await logAll(task.workspaceId, actor.id, null, [{ type: "TASK_DELETED", summary: `deleted “${task.title}”` }]);
+      return json({ deleted: true, title: task.title, as: actor.user.name });
+    },
+  );
+
+  server.registerTool(
+    "add_steps",
+    {
+      description: "Add checklist steps to the end of a task's list.",
+      inputSchema: {
+        taskId: z.string(),
+        steps: stepsArg.min(1),
+        assignee: z.string().optional().describe("Who does these steps, when not the task's owner."),
+      },
+    },
+    async (args) => {
+      const task = await findTask(args.taskId);
+      const actor = await actorFor(task.workspaceId);
+      const assignee = args.assignee ? await resolveMember(task.workspaceId, args.assignee) : null;
+      const existing = await db.subtask.aggregate({
+        where: { taskId: task.id },
+        _count: { _all: true },
+        _max: { position: true },
+      });
+      const accepted = args.steps.slice(0, Math.max(0, MAX_SUBTASKS_PER_TASK - existing._count._all));
+      if (accepted.length === 0) throw new Error(`A task holds at most ${MAX_SUBTASKS_PER_TASK} steps.`);
+      const base = existing._max.position ?? 0;
+      await db.subtask.createMany({
+        data: accepted.map((title, index) => ({
+          taskId: task.id,
+          title,
+          position: base + (index + 1) * 100,
+          assigneeMemberId: assignee?.id ?? null,
         })),
       });
-      return json({ changed: true, as: actor.user.name, did: entries.map((e) => e.summary) });
+      await logAll(task.workspaceId, actor.id, task.id, [
+        {
+          type: "TASK_UPDATED",
+          summary:
+            accepted.length === 1
+              ? `added a step to “${task.title}”: ${accepted[0]}`
+              : `added ${accepted.length} steps to “${task.title}”`,
+          metadata: { field: "subtasks", added: accepted.length },
+        },
+      ]);
+      return json({ added: accepted.length, skipped: args.steps.length - accepted.length, task: await taskBrief(task.workspaceId, task.id) });
+    },
+  );
+
+  server.registerTool(
+    "update_step",
+    {
+      description: "Tick, untick, rename, reassign or delete one checklist step. Step ids come from get_task.",
+      inputSchema: {
+        stepId: z.string(),
+        done: z.boolean().optional(),
+        title: z.string().trim().min(1).max(SUBTASK_TITLE_MAX).optional(),
+        assignee: z.string().optional().describe('Member name, email or id; "none" to hand it back to the owner.'),
+        delete: z.boolean().optional().describe("Remove the step."),
+      },
+    },
+    async (args) => {
+      const step = await db.subtask.findUnique({
+        where: { id: args.stepId },
+        select: { id: true, done: true, title: true, task: { select: { id: true, workspaceId: true } } },
+      });
+      if (!step) throw new Error(`No step ${args.stepId}.`);
+      const { workspaceId } = step.task;
+      await actorFor(workspaceId);
+
+      if (args.delete) {
+        await db.subtask.delete({ where: { id: step.id } });
+      } else {
+        const data: Record<string, unknown> = {};
+        if (args.title !== undefined) data.title = args.title;
+        if (args.done !== undefined) {
+          data.done = args.done;
+          // Re-ticking keeps the original time; see the note on the column.
+          data.completedAt = args.done ? (step.done ? undefined : new Date()) : null;
+        }
+        if (args.assignee !== undefined) {
+          data.assigneeMemberId =
+            args.assignee.toLowerCase() === "none" ? null : (await resolveMember(workspaceId, args.assignee)).id;
+        }
+        if (Object.keys(data).length > 0) await db.subtask.update({ where: { id: step.id }, data });
+      }
+      return json({ step: step.title, deleted: Boolean(args.delete), task: await taskBrief(workspaceId, step.task.id) });
     },
   );
 
@@ -539,22 +821,13 @@ export function buildMcpServer() {
       inputSchema: { taskId: z.string(), body: z.string().min(1) },
     },
     async ({ taskId, body }) => {
-      const task = await db.task.findUnique({ where: { id: taskId }, select: { workspaceId: true, title: true } });
-      if (!task) throw new Error(`No task ${taskId}.`);
+      const task = await findTask(taskId);
       const actor = await actorFor(task.workspaceId);
       const comment = await db.taskComment.create({
         data: { taskId, authorMemberId: actor.id, body },
         select: { id: true },
       });
-      await db.activityEvent.create({
-        data: {
-          workspaceId: task.workspaceId,
-          actorMemberId: actor.id,
-          taskId,
-          type: "TASK_COMMENTED",
-          summary: `commented on “${task.title}”`,
-        },
-      });
+      await logAll(task.workspaceId, actor.id, taskId, [{ type: "TASK_COMMENTED", summary: `commented on “${task.title}”` }]);
       return json({ posted: true, commentId: comment.id, as: actor.user.name });
     },
   );
