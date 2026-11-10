@@ -59,7 +59,7 @@ connector**: a public HTTPS URL. The deployed app serves the same tools at
    `MCP_TOKEN` (generate with `openssl rand -hex 32`), plus optionally
    `MEETUP_MEMBER_EMAIL` and `MEETUP_WORKSPACE`. Redeploy.
 2. On claude.ai → **Settings → Connectors → Add custom connector**, paste
-   `https://meetup.vercel.app/api/mcp/<MCP_TOKEN>`.
+   `https://meetup24.vercel.app/api/mcp/<MCP_TOKEN>`.
 3. In the Claude app on your phone, enable *meetup* from a chat's tools menu.
 
 Until `MCP_TOKEN` is set the route answers 404 to everything, as it does for a
