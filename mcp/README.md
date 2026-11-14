@@ -5,19 +5,27 @@ tell you what to work on. It talks to the same Postgres database as the app
 (`DATABASE_URL` from `.env.local`) and ranks work with the app's own Smart
 priority, so its answers agree with the board.
 
-| Tool | What it does |
+Everything the app does, Claude can do — 30 tools, one file per area under
+`src/backend/mcp/tools/`:
+
+| Area | Tools |
 |---|---|
-| `list_workspaces` | Workspaces, their members and sections. |
-| `analyze_workspace` | Health check: counts, workload per person, overdue / blocked / due soon / stale / unassigned, the app's recommendations, top ten. |
-| `what_should_i_do_next` | One person's open tasks in Smart order, split into "do now" and "waiting on something". |
-| `list_tasks` | Filter by owner, status, section or text; ranked, with a reason for each rank. |
-| `get_task` | One task in full: document, steps, dependencies, discussion, history. |
-| `create_task` | New task with document, owner, people on it, section, status, priority, deadline, labels and steps. |
-| `update_task` | Change any of those fields; only what is passed changes. |
-| `delete_task` | Delete a task for good. |
-| `add_steps` | Append checklist steps. |
-| `update_step` | Tick, rename, reassign or delete a step. |
-| `add_comment` | Post in a task's discussion. |
+| Workspace | `list_workspaces` (members, sections, statuses), `manage_section`, `manage_status` |
+| Analysis | `analyze_workspace`, `what_should_i_do_next`, `list_tasks` |
+| Tasks | `get_task`, `create_task`, `update_task`, `delete_task`, `link_tasks` (dependencies) |
+| Steps | `add_steps`, `update_step` (tick, rename, reassign, delete) |
+| Discussion | `add_comment` (with @mentions), `manage_comment` (edit, delete) |
+| Library | `list_pages`, `get_page`, `create_page`, `update_page`, `delete_page` |
+| Flowcharts | `list_flowcharts`, `get_flowchart`, `create_flowchart`, `edit_flowchart`, `delete_flowchart` |
+| Meetings | `list_meetings`, `get_meeting`, `create_meeting`, `update_meeting` (incl. transcript), `delete_meeting` |
+
+Flowcharts are drawn from boxes and arrows alone: the server lays them out
+top to bottom, with a decision's branches side by side, so Claude never has
+to think in pixels.
+
+Left in the app on purpose: team membership and invites, creating a Google
+Meet (needs your own Google sign-in), and analysing a transcript into
+proposals (those exist to be reviewed by a person first).
 
 ## Environment
 
