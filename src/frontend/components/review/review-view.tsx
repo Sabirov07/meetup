@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCheck, CircleHelp, FileText, Gavel, Sparkles } from "lucide-react";
+import { CheckCheck, CircleHelp, FileText, Gavel, Mic, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ import { Badge, Count } from "@/frontend/components/ui/badge";
 import { Button } from "@/frontend/components/ui/button";
 import { Checkbox, EmptyState, Tooltip } from "@/frontend/components/ui/feedback";
 import { ProposalCard } from "./proposal-card";
+import { UploadCallDialog } from "./upload-call-dialog";
 
 /**
  * AI review.
@@ -24,13 +25,17 @@ export function ReviewView({
   analyses: initial,
   members,
   aiConfigured,
+  speechConfigured,
   serverNow,
 }: {
   analyses: AnalysisView[];
   members: MemberSummary[];
   aiConfigured: boolean;
+  /** Whether call recordings can be transcribed (ELEVENLABS_API_KEY is set). */
+  speechConfigured: boolean;
   serverNow: string;
 }) {
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [resolved, setResolved] = useState<Set<string>>(new Set());
   const { t, f } = useI18n();
   const tx = useTx();
@@ -96,8 +101,21 @@ export function ReviewView({
           </p>
         </div>
 
-        {pendingTotal > 0 && (
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
+          <Tooltip content={speechConfigured ? undefined : t("review.upload.notConfigured")}>
+            <Button
+              variant={selected.size > 0 ? "secondary" : "primary"}
+              size="lg"
+              onClick={() => setUploadOpen(true)}
+              disabled={!speechConfigured}
+            >
+              <Mic className="h-3.5 w-3.5" />
+              <span className="sm:hidden">{t("review.upload.openShort")}</span>
+              <span className="hidden sm:inline">{t("review.upload.open")}</span>
+            </Button>
+          </Tooltip>
+          {pendingTotal > 0 && (
+            <>
             {selected.size > 0 && (
               <Button
                 variant="primary"
@@ -110,9 +128,16 @@ export function ReviewView({
                 {t("review.approveSelected", { count: selected.size })}
               </Button>
             )}
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </header>
+
+      <UploadCallDialog
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        aiConfigured={aiConfigured}
+      />
 
       {/* How to read this page */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-line bg-surface px-3 py-2">
@@ -149,9 +174,16 @@ export function ReviewView({
             title={t("review.empty.title")}
             description={t("review.empty.description")}
             action={
-              <Button variant="secondary" size="sm" asChild>
-                <Link href="/meetings">{t("review.empty.action")}</Link>
-              </Button>
+              speechConfigured ? (
+                <Button variant="primary" size="sm" onClick={() => setUploadOpen(true)}>
+                  <Mic className="h-3 w-3" />
+                  {t("review.upload.open")}
+                </Button>
+              ) : (
+                <Button variant="secondary" size="sm" asChild>
+                  <Link href="/meetings">{t("review.empty.action")}</Link>
+                </Button>
+              )
             }
           />
         </div>

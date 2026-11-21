@@ -29,10 +29,44 @@ export const review = {
     "Add {key} to {file} and restart the dev server. Existing proposals below can still be reviewed.",
     "Добавьте {key} в {file} и перезапустите сервер разработки. Уже существующие предложения ниже всё равно можно проверить.",
   ],
+  "review.upload.open": ["Upload call recording", "Загрузить запись звонка"],
+  "review.upload.openShort": ["Upload call", "Загрузить звонок"],
+  "review.upload.notConfigured": [
+    "Audio transcription is not set up on the server yet (ELEVENLABS_API_KEY) — see Settings.",
+    "Расшифровка аудио ещё не настроена на сервере (ELEVENLABS_API_KEY) — смотрите настройки.",
+  ],
+  "review.upload.title": ["Analyse a call recording", "Разобрать запись звонка"],
+  "review.upload.description": [
+    "Upload a recorded call. It is transcribed with speakers labelled, analysed, and the proposed tasks appear on this page for approval.",
+    "Загрузите запись звонка. Она будет расшифрована с разметкой спикеров и проанализирована, а предложенные задачи появятся на этой странице для одобрения.",
+  ],
+  "review.upload.callTitle": ["What was the call about?", "О чём был звонок?"],
+  "review.upload.defaultTitle": ["Call · {date}", "Звонок · {date}"],
+  "review.upload.iphone": [
+    "iPhone call recordings are saved in Notes → “Call Recordings”. Open the recording, tap Share → Save to Files, then pick it here.",
+    "Записи звонков на iPhone сохраняются в Заметках → «Записи звонков». Откройте запись, нажмите «Поделиться» → «Сохранить в Файлы» и выберите её здесь.",
+  ],
+  "review.upload.analysing": ["Analysing the conversation…", "Анализируем разговор…"],
+  "review.upload.submit": ["Upload & analyse", "Загрузить и разобрать"],
+  "review.upload.done": ["Call analysed", "Звонок разобран"],
+  "review.upload.doneDetail": [
+    "Proposed tasks, decisions and open questions are below.",
+    "Предложенные задачи, решения и открытые вопросы — ниже.",
+  ],
+  "review.upload.transcribedOnly": ["Call transcribed", "Звонок расшифрован"],
+  "review.upload.transcribedOnlyDetail": [
+    "Analysis needs ANTHROPIC_API_KEY. The transcript is saved on the meeting.",
+    "Для анализа нужен ANTHROPIC_API_KEY. Расшифровка сохранена во встрече.",
+  ],
+  "review.upload.analysisFailed": [
+    "Transcribed, but the analysis failed",
+    "Расшифровано, но анализ не удался",
+  ],
+  "review.upload.openMeeting": ["Open the meeting", "Открыть встречу"],
   "review.empty.title": ["Nothing waiting for review", "Нечего проверять"],
   "review.empty.description": [
-    "Add a transcript to a meeting and run the analysis. Proposed tasks, decisions and open questions will appear here for you to approve.",
-    "Добавьте расшифровку к встрече и запустите анализ. Предложенные задачи, решения и открытые вопросы появятся здесь на ваше одобрение.",
+    "Upload a call recording, or add a transcript to a meeting. Proposed tasks, decisions and open questions will appear here for you to approve.",
+    "Загрузите запись звонка или добавьте расшифровку к встрече. Предложенные задачи, решения и открытые вопросы появятся здесь на ваше одобрение.",
   ],
   "review.empty.action": ["Go to meetings", "Перейти к встречам"],
   "review.sampleTip": [

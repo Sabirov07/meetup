@@ -5,6 +5,7 @@ import { requireSession } from "@/backend/auth/guards";
 import { getTranslator } from "@/backend/i18n/locale";
 import { listAnalyses } from "@/backend/data/meetings";
 import { isAiConfigured } from "@/backend/ai/extract";
+import { isSpeechConfigured } from "@/backend/speech/elevenlabs";
 import { ReviewView } from "@/frontend/components/review/review-view";
 import { Skeleton } from "@/frontend/components/ui/feedback";
 
@@ -36,6 +37,7 @@ async function ReviewData() {
       analyses={analyses}
       members={session.workspace.members}
       aiConfigured={isAiConfigured()}
+      speechConfigured={isSpeechConfigured()}
       serverNow={now.toISOString()}
     />
   );
