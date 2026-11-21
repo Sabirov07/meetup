@@ -213,6 +213,39 @@ export const errors = {
     "Google could not return the transcript: {reason}",
     "Google не смог вернуть расшифровку: {reason}",
   ],
+  "errors.audio.notConfigured": [
+    "Audio transcription is not set up on the server yet (ELEVENLABS_API_KEY is missing).",
+    "Расшифровка аудио ещё не настроена на сервере (нет ELEVENLABS_API_KEY).",
+  ],
+  "errors.audio.wrongType": [
+    "That file is not an audio or video recording this app can transcribe.",
+    "Этот файл не похож на аудио- или видеозапись, которую можно расшифровать.",
+  ],
+  "errors.audio.tooLarge": [
+    "That recording is {size}; the limit is {limit}. Export audio only, or a lower quality.",
+    "Запись весит {size}, а лимит — {limit}. Сохраните только звук или в меньшем качестве.",
+  ],
+  "errors.audio.empty": ["That file is empty.", "Файл пустой."],
+  "errors.audio.uploadGone": [
+    "That upload has expired or was already used. Start the upload again.",
+    "Загрузка устарела или уже использована. Начните загрузку заново.",
+  ],
+  "errors.audio.badChunk": [
+    "Part of the upload arrived damaged. Try again.",
+    "Часть файла пришла повреждённой. Попробуйте снова.",
+  ],
+  "errors.audio.incomplete": [
+    "The upload is incomplete — some parts are missing. Try again.",
+    "Загрузка не завершена — части файла не хватает. Попробуйте снова.",
+  ],
+  "errors.audio.noSpeech": [
+    "No speech was recognised in that recording.",
+    "В записи не удалось распознать речь.",
+  ],
+  "errors.audio.failedWith": [
+    "Could not transcribe the recording: {reason}",
+    "Не удалось расшифровать запись: {reason}",
+  ],
   "errors.meeting.pasteLink": ["Paste the meeting link.", "Вставьте ссылку на встречу."],
   "errors.meeting.notMeetLink": [
     "That does not look like a Google Meet link (meet.google.com).",

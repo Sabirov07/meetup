@@ -9,6 +9,7 @@ import {
   Play,
   Sparkles,
   Square,
+  Upload,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -43,6 +44,7 @@ import { Button } from "@/frontend/components/ui/button";
 import { EmptyState, Separator, Tooltip } from "@/frontend/components/ui/feedback";
 import { ProposalCard } from "@/frontend/components/review/proposal-card";
 import { AddTranscriptDialog } from "./add-transcript-dialog";
+import { UploadAudioDialog } from "./upload-audio-dialog";
 
 /**
  * The lifecycle a conversation actually goes through.
@@ -67,6 +69,7 @@ export function MeetingDetail({
   statuses,
   members,
   aiConfigured,
+  speechConfigured,
   serverNow,
 }: {
   meeting: MeetingView;
@@ -76,6 +79,8 @@ export function MeetingDetail({
   statuses: TaskStatusDef[];
   members: MemberSummary[];
   aiConfigured: boolean;
+  /** Whether call recordings can be transcribed (ELEVENLABS_API_KEY is set). */
+  speechConfigured: boolean;
   serverNow: string;
 }) {
   const { t, f } = useI18n();
@@ -87,6 +92,7 @@ export function MeetingDetail({
   const [transcriptText, setTranscriptText] = useState<string | null>(null);
   const [loadingTranscript, setLoadingTranscript] = useState(false);
   const [fetchingGoogle, setFetchingGoogle] = useState(false);
+  const [audioOpen, setAudioOpen] = useState(false);
   const [analysing, setAnalysing] = useState(false);
   const [now] = useState(() => new Date(serverNow));
   const router = useRouter();
@@ -305,6 +311,19 @@ export function MeetingDetail({
                 </Button>
               </Tooltip>
             )}
+            <Tooltip
+              content={speechConfigured ? t("audio.openTip") : t("audio.notConfiguredTip")}
+            >
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setAudioOpen(true)}
+                disabled={!speechConfigured}
+              >
+                <Upload className="h-3 w-3" />
+                {t("audio.open")}
+              </Button>
+            </Tooltip>
             <Button variant="outline" size="sm" onClick={() => setTranscriptOpen(true)}>
               {t(transcript?.hasContent ? "detail.replace" : "meetings.addTranscript")}
             </Button>
@@ -524,6 +543,20 @@ export function MeetingDetail({
         )}
       </section>
 
+      <UploadAudioDialog
+        open={audioOpen}
+        onOpenChange={setAudioOpen}
+        meeting={meeting}
+        onTranscribed={(updated) => {
+          setMeeting(updated);
+          setTranscriptText(null);
+          toast.success(t("audio.done"), {
+            description: t(aiConfigured ? "audio.doneDetail" : "audio.doneNoAi"),
+          });
+          // Straight on to summary and action items when the model is set up.
+          if (aiConfigured) void runAnalysis();
+        }}
+      />
       <AddTranscriptDialog
         open={transcriptOpen}
         onOpenChange={setTranscriptOpen}

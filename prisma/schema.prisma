@@ -285,6 +285,7 @@ model Workspace {
   invites         WorkspaceInvite[]
   spaces          Space[]
   taskStatuses    TaskStatusDefinition[]
+  audioUploads    MeetingAudioUpload[]
 
   @@map("workspaces")
 }
@@ -443,10 +444,51 @@ model Meeting {
   proposals    TaskProposal[]
   tasks        Task[]
   activity     ActivityEvent[]
+  audioUploads MeetingAudioUpload[]
 
   @@index([workspaceId, status])
   @@index([workspaceId, scheduledAt])
   @@map("meetings")
+}
+
+/// A call recording on its way to speech-to-text.
+///
+/// The browser sends the file in small chunks — a single request to a
+/// serverless function is capped at a few megabytes — and they are reassembled
+/// here only long enough to be transcribed. The row and its chunks are deleted
+/// as soon as the transcript is stored; stale ones are swept after a day.
+model MeetingAudioUpload {
+  id                 String   @id @default(cuid())
+  workspaceId        String
+  meetingId          String
+  uploadedByMemberId String?
+  filename           String
+  mimeType           String
+  byteSize           Int
+  chunkCount         Int
+  /// ISO 639-1 code passed to the transcriber, or null to auto-detect.
+  languageCode       String?
+  createdAt          DateTime @default(now())
+
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  meeting   Meeting             @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  chunks    MeetingAudioChunk[]
+
+  @@index([meetingId])
+  @@index([createdAt])
+  @@map("meeting_audio_uploads")
+}
+
+model MeetingAudioChunk {
+  id       String @id @default(cuid())
+  uploadId String
+  index    Int
+  data     Bytes
+
+  upload MeetingAudioUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
+  @@unique([uploadId, index])
+  @@map("meeting_audio_chunks")
 }
 
 model MeetingParticipant {

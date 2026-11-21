@@ -212,4 +212,50 @@ export const meetings = {
     "Не удалось сохранить расшифровку",
   ],
   "transcript.submit": ["Save transcript", "Сохранить расшифровку"],
+  "audio.open": ["Upload recording", "Загрузить запись"],
+  "audio.openTip": [
+    "Upload a call recording (phone, WhatsApp, Telegram, Meet). It is transcribed with speaker labels — Russian included.",
+    "Загрузите запись звонка (телефон, WhatsApp, Telegram, Meet). Она будет расшифрована с разделением по спикерам — в том числе на русском.",
+  ],
+  "audio.notConfiguredTip": [
+    "Audio transcription is not set up on the server yet — see Settings.",
+    "Расшифровка аудио ещё не настроена на сервере — смотрите настройки.",
+  ],
+  "audio.title": ["Transcribe a recording", "Расшифровать запись"],
+  "audio.description": [
+    "Upload the recording of “{title}”. It is transcribed, the audio is deleted, and the text is ready to analyse.",
+    "Загрузите запись «{title}». Она будет расшифрована, аудио удалено, а текст готов к анализу.",
+  ],
+  "audio.file": ["Recording", "Запись"],
+  "audio.choose": ["Choose a file", "Выбрать файл"],
+  "audio.formats": [
+    "MP3, M4A, OGG/Opus, WAV, AMR, MP4 and more · up to {limit}",
+    "MP3, M4A, OGG/Opus, WAV, AMR, MP4 и другие · до {limit}",
+  ],
+  "audio.language": ["Spoken language", "Язык разговора"],
+  "audio.lang.ru": ["Russian", "Русский"],
+  "audio.lang.en": ["English", "Английский"],
+  "audio.lang.auto": ["Detect automatically (mixed)", "Определить автоматически (смешанный)"],
+  "audio.privacy": [
+    "Sent to ElevenLabs for transcription. The audio is not kept here after the transcript is saved. Let participants know the call is recorded.",
+    "Отправляется в ElevenLabs для расшифровки. После сохранения текста аудио здесь не хранится. Предупредите участников, что звонок записывается.",
+  ],
+  "audio.uploading": ["Uploading… {percent}%", "Загрузка… {percent}%"],
+  "audio.transcribing": [
+    "Transcribing… this usually takes under a minute.",
+    "Расшифровка… обычно меньше минуты.",
+  ],
+  "audio.submit": ["Upload & transcribe", "Загрузить и расшифровать"],
+  "audio.done": ["Recording transcribed", "Запись расшифрована"],
+  "audio.doneDetail": [
+    "Speakers are labelled. Running the analysis next…",
+    "Спикеры размечены. Запускаем анализ…",
+  ],
+  "audio.doneNoAi": [
+    "Speakers are labelled. Review the text, then analyse it.",
+    "Спикеры размечены. Проверьте текст и запустите анализ.",
+  ],
+  "audio.failed": ["Could not transcribe the recording", "Не удалось расшифровать запись"],
+  "audio.retry": ["Try again", "Попробовать снова"],
+
 } satisfies Entries;

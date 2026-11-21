@@ -146,6 +146,18 @@ export const settings = {
     "Без ключа расшифровки сохраняются, но не анализируются. Всё остальное работает.",
   ],
   "settings.anthropic.getKey": ["Get a key", "Получить ключ"],
+  "settings.speech.title": [
+    "ElevenLabs (call recordings → text)",
+    "ElevenLabs (записи звонков → текст)",
+  ],
+  "settings.speech.readyBody": [
+    "Uploaded call recordings are transcribed with speaker labels, Russian included (Scribe, about $0.20 per hour of audio).",
+    "Загруженные записи звонков расшифровываются с разделением по спикерам, в том числе на русском (Scribe, около $0,20 за час аудио).",
+  ],
+  "settings.speech.missingBody": [
+    "Without a key, recordings cannot be uploaded; pasting a transcript still works.",
+    "Без ключа записи загрузить нельзя; вставить расшифровку текстом по-прежнему можно.",
+  ],
 
   "settings.env.missing": ["Missing from .env.local", "Нет в .env.local"],
   "settings.env.help": [

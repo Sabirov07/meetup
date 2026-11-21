@@ -7,6 +7,7 @@ import {
   Check,
   CircleCheck,
   ExternalLink,
+  Mic,
   Sparkles,
   Unplug,
   Users,
@@ -57,6 +58,7 @@ export type IntegrationState = {
     scope: string | null;
   };
   anthropic: { configured: boolean; missing: string[] };
+  speech: { configured: boolean; missing: string[] };
   redirectUri: string;
 };
 
@@ -356,6 +358,49 @@ export function SettingsView({
 
           {integrations.anthropic.missing.length > 0 && (
             <EnvChecklist missing={integrations.anthropic.missing} />
+          )}
+        </div>
+
+        {/* ElevenLabs — speech-to-text for uploaded recordings */}
+        <div className="rounded-lg border border-line bg-canvas p-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <Mic className="mt-0.5 h-4 w-4 shrink-0 text-text-faint" />
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 text-[13px] font-medium text-text">
+                  {t("settings.speech.title")}
+                  {integrations.speech.configured ? (
+                    <Badge tone="tone-success">
+                      <CircleCheck className="h-2.5 w-2.5" />
+                      {t("settings.integrations.ready")}
+                    </Badge>
+                  ) : (
+                    <Badge tone="tone-neutral">{t("settings.integrations.notConfigured")}</Badge>
+                  )}
+                </p>
+                <p className="mt-0.5 text-2xs leading-4 text-text-muted">
+                  {t(
+                    integrations.speech.configured
+                      ? "settings.speech.readyBody"
+                      : "settings.speech.missingBody",
+                  )}
+                </p>
+              </div>
+            </div>
+            <Button variant="outline" size="sm" asChild>
+              <a
+                href="https://elevenlabs.io/app/settings/api-keys"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink className="h-3 w-3" />
+                {t("settings.anthropic.getKey")}
+              </a>
+            </Button>
+          </div>
+
+          {integrations.speech.missing.length > 0 && (
+            <EnvChecklist missing={integrations.speech.missing} />
           )}
         </div>
       </Section>

@@ -6,6 +6,7 @@ import { getMeeting, listAnalyses } from "@/backend/data/meetings";
 import { listTasks } from "@/backend/data/tasks";
 import { listStatuses } from "@/backend/data/statuses";
 import { isAiConfigured } from "@/backend/ai/extract";
+import { isSpeechConfigured } from "@/backend/speech/elevenlabs";
 import { MeetingDetail } from "@/frontend/components/meetings/meeting-detail";
 
 export const instant = false;
@@ -47,6 +48,7 @@ export default async function MeetingPage(props: PageProps<"/meetings/[id]">) {
       statuses={statuses}
       members={session.workspace.members}
       aiConfigured={isAiConfigured()}
+      speechConfigured={isSpeechConfigured()}
       serverNow={now.toISOString()}
     />
   );

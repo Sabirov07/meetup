@@ -8,6 +8,7 @@ import {
   googleMeetRedirectUri,
 } from "@/backend/google/config";
 import { getMeetConnection } from "@/backend/google/oauth";
+import { speechIntegrationStatus } from "@/backend/speech/elevenlabs";
 import { SettingsView } from "@/frontend/components/settings/settings-view";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -52,6 +53,7 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
           configured: anthropic.configured,
           missing: anthropic.missing,
         },
+        speech: speechIntegrationStatus(),
         // Derived server-side; the client only ever sees the public URL.
         redirectUri: googleMeetRedirectUri(),
       }}
