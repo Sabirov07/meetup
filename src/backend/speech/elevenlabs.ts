@@ -34,8 +34,19 @@ export class SpeechApiError extends Error {
   }
 }
 
+/**
+ * The key as pasted into the host's dashboard, minus the usual copy-paste
+ * debris: surrounding whitespace, quotes, or a stray "KEY=" prefix.
+ */
+function readApiKey(): string | null {
+  let value = process.env.ELEVENLABS_API_KEY?.trim() ?? "";
+  value = value.replace(/^ELEVENLABS_API_KEY\s*=\s*/, "").trim();
+  value = value.replace(/^["'`]+|["'`]+$/g, "").trim();
+  return value || null;
+}
+
 export function isSpeechConfigured(): boolean {
-  return Boolean(process.env.ELEVENLABS_API_KEY?.trim());
+  return readApiKey() !== null;
 }
 
 export function speechIntegrationStatus(): { configured: boolean; missing: string[] } {
@@ -129,7 +140,7 @@ export async function transcribeAudio(input: {
   languageCode: string | null;
   signal?: AbortSignal;
 }): Promise<SpeechTranscript> {
-  const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
+  const apiKey = readApiKey();
   if (!apiKey) throw new SpeechNotConfiguredError();
 
   const model = process.env.ELEVENLABS_STT_MODEL?.trim() || DEFAULT_MODEL;
@@ -162,21 +173,35 @@ export async function transcribeAudio(input: {
   if (!response.ok) {
     // Keep the provider's human-readable message only, never the raw body.
     let detail = "";
+    let code = "";
     try {
       const body = (await response.json()) as {
-        detail?: { message?: unknown } | string;
+        detail?: { message?: unknown; status?: unknown } | string;
       };
       const raw = typeof body.detail === "string" ? body.detail : body.detail?.message;
-      if (typeof raw === "string") detail = raw.slice(0, 200);
+      if (typeof raw === "string") detail = raw.slice(0, 240);
+      if (typeof body.detail === "object" && typeof body.detail?.status === "string") {
+        code = body.detail.status.slice(0, 64);
+      }
     } catch {
       /* not JSON */
     }
+    // ElevenLabs' own reason is what tells a wrong key apart from a key that
+    // lacks the Speech to Text permission or a blocked free tier.
+    const known: Record<string, string> = {
+      invalid_api_key: "the API key is not valid — copy it again into ELEVENLABS_API_KEY and redeploy",
+      missing_permissions: "the API key has no Speech to Text access — enable it on the key",
+      detected_unusual_activity: "ElevenLabs blocked free-tier API use on this account — a paid plan removes this",
+      quota_exceeded: "the ElevenLabs account is out of credits",
+    };
     const reason =
-      response.status === 401
-        ? "the API key was rejected"
-        : response.status === 402 || response.status === 429
-          ? "the account is out of credits or rate-limited"
-          : detail || `HTTP ${response.status}`;
+      known[code] ??
+      (detail ||
+        (response.status === 401
+          ? "the API key was rejected"
+          : response.status === 402 || response.status === 429
+            ? "the account is out of credits or rate-limited"
+            : `HTTP ${response.status}`));
     throw new SpeechApiError(`Transcription failed: ${reason}.`, response.status);
   }
 
