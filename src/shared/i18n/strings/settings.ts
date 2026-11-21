@@ -72,8 +72,8 @@ export const settings = {
   "settings.integrations.ready": ["Ready", "Готово"],
   "settings.google.title": ["Google Meet", "Google Meet"],
   "settings.google.connectedBody": [
-    "Authorised as {email}. Creates real meeting spaces and can read transcripts from calls you took part in.",
-    "Авторизовано как {email}. Создаёт настоящие встречи и может читать расшифровки звонков, в которых вы участвовали.",
+    "Authorised as {email}. Creates real meeting spaces and can read the transcripts of meetings created here.",
+    "Авторизовано как {email}. Создаёт настоящие встречи и может читать расшифровки встреч, созданных здесь.",
   ],
   "settings.google.configuredBody": [
     "Server credentials are present. Authorise your Google account to create meetings and pull transcripts.",
@@ -83,6 +83,12 @@ export const settings = {
     "Add server credentials to enable meeting creation and transcript retrieval.",
     "Добавьте серверные ключи, чтобы включить создание встреч и получение расшифровок.",
   ],
+  "settings.google.reconnectBadge": ["Reconnect needed", "Нужно переподключить"],
+  "settings.google.reconnectBody": [
+    "The authorisation for {email} has expired, was revoked, or was made with an older OAuth client. Reconnect to keep creating meetings and fetching transcripts.",
+    "Доступ для {email} истёк, был отозван или выдан старому OAuth-клиенту. Переподключите, чтобы и дальше создавать встречи и получать расшифровки.",
+  ],
+  "settings.google.reconnect": ["Reconnect", "Переподключить"],
   "settings.google.disconnect": ["Disconnect", "Отключить"],
   "settings.google.disconnected": [
     "Google account disconnected",
@@ -118,8 +124,8 @@ export const settings = {
   ],
   "settings.google.req.scopes": ["Scopes.", "Разрешения."],
   "settings.google.req.scopesBody": [
-    "{created} and {readonly}. Transcript entries are deleted by Google 30 days after the conference ends.",
-    "{created} и {readonly}. Google удаляет записи расшифровок через 30 дней после конференции.",
+    "{created} only — enough to create meetings and read the transcripts of meetings created here. Transcript entries are deleted by Google 30 days after the conference ends.",
+    "Только {created} — этого хватает, чтобы создавать встречи и читать расшифровки созданных здесь встреч. Google удаляет записи расшифровок через 30 дней после конференции.",
   ],
   "settings.google.req.redirect": ["Redirect URI.", "Redirect URI."],
   "settings.google.req.redirectBody": [
@@ -170,8 +176,8 @@ export const settings = {
     "Аккаунт Google подключён",
   ],
   "settings.notice.connected.body": [
-    "You can now create Google Meet links and retrieve transcripts for calls you took part in.",
-    "Теперь можно создавать ссылки Google Meet и получать расшифровки звонков, в которых вы участвовали.",
+    "You can now create Google Meet links and fetch the transcripts of meetings created here.",
+    "Теперь можно создавать ссылки Google Meet и получать расшифровки созданных здесь встреч.",
   ],
   "settings.notice.denied.title": ["Consent was declined", "Доступ не выдан"],
   "settings.notice.denied.body": [
@@ -199,7 +205,23 @@ export const settings = {
     "Нет ключей Google",
   ],
   "settings.notice.not-configured.body": [
-    "Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI in .env.local.",
-    "Задайте GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET и GOOGLE_REDIRECT_URI в .env.local.",
+    "Set GOOGLE_MEET_CLIENT_ID, GOOGLE_MEET_CLIENT_SECRET and AUTH_SECRET on the server.",
+    "Задайте на сервере GOOGLE_MEET_CLIENT_ID, GOOGLE_MEET_CLIENT_SECRET и AUTH_SECRET.",
+  ],
+  "settings.notice.not-permitted.title": [
+    "This account cannot connect Google Meet",
+    "Этот аккаунт не может подключить Google Meet",
+  ],
+  "settings.notice.not-permitted.body": [
+    "Google Meet is limited to approved organisation accounts. Use your organisation’s Google account, or ask an administrator.",
+    "Google Meet доступен только аккаунтам организации. Используйте аккаунт Google организации или обратитесь к администратору.",
+  ],
+  "settings.notice.unknown.title": [
+    "Could not start the Google connection",
+    "Не удалось начать подключение Google",
+  ],
+  "settings.notice.unknown.body": [
+    "Something went wrong before reaching Google. Try again in a moment.",
+    "Что-то пошло не так до перехода в Google. Попробуйте ещё раз чуть позже.",
   ],
 } satisfies Entries;

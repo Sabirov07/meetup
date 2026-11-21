@@ -2,8 +2,12 @@ import type { Metadata } from "next";
 import { db } from "@/backend/db";
 import { requireSession } from "@/backend/auth/guards";
 import { getTranslator } from "@/backend/i18n/locale";
-import { anthropicIntegrationStatus, googleIntegrationStatus } from "@/backend/google/config";
-import { getConnectedAccount } from "@/backend/google/oauth";
+import {
+  anthropicIntegrationStatus,
+  googleIntegrationStatus,
+  googleMeetRedirectUri,
+} from "@/backend/google/config";
+import { getMeetConnection } from "@/backend/google/oauth";
 import { SettingsView } from "@/frontend/components/settings/settings-view";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -21,7 +25,7 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
       where: { userId: session.userId },
       select: { defaultSort: true },
     }),
-    getConnectedAccount(session.userId),
+    getMeetConnection(session.userId),
   ]);
 
   const google = googleIntegrationStatus();
@@ -39,7 +43,8 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
         google: {
           configured: google.configured,
           missing: google.missing,
-          connected: Boolean(googleAccount),
+          connected: googleAccount?.status === "connected",
+          needsReconnect: googleAccount?.status === "reconnect",
           email: googleAccount?.googleEmail ?? null,
           scope: googleAccount?.scope ?? null,
         },
@@ -47,8 +52,8 @@ export default async function SettingsPage(props: PageProps<"/settings">) {
           configured: anthropic.configured,
           missing: anthropic.missing,
         },
-        redirectUri:
-          process.env.GOOGLE_REDIRECT_URI ?? "http://localhost:3100/api/google/callback",
+        // Derived server-side; the client only ever sees the public URL.
+        redirectUri: googleMeetRedirectUri(),
       }}
     />
   );

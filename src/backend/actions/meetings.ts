@@ -10,7 +10,13 @@ import {
 import { getMeeting } from "@/backend/data/meetings";
 import { isMeetUrl } from "@/backend/google/config";
 import { createSpace } from "@/backend/google/meet";
-import { GoogleNotConfiguredError, GoogleNotConnectedError } from "@/backend/google/oauth";
+import {
+  GoogleMeetNotPermittedError,
+  GoogleNotConfiguredError,
+  GoogleNotConnectedError,
+  GoogleReconnectRequiredError,
+} from "@/backend/google/oauth";
+import { fetchLatestMeetTranscript } from "@/backend/google/transcripts";
 import type { MeetingView } from "@/shared/domain/types";
 import { message } from "@/backend/i18n/message";
 import type { TranslationKey } from "@/shared/i18n";
@@ -59,6 +65,12 @@ export async function createMeeting(
         }
         if (error instanceof GoogleNotConnectedError) {
           return fail(await message("errors.meeting.googleNotConnected"));
+        }
+        if (error instanceof GoogleReconnectRequiredError) {
+          return fail(await message("errors.meeting.googleReconnect"));
+        }
+        if (error instanceof GoogleMeetNotPermittedError) {
+          return fail(await message("errors.meeting.googleNotPermitted"));
         }
         return fail(
           error instanceof Error
@@ -232,6 +244,112 @@ export async function saveManualTranscript(input: {
     });
 
     const view = await getMeeting(input.meetingId, session.workspace.id);
+    if (!view) return fail(await message("errors.meeting.goneShort"));
+    refresh();
+    return ok(view);
+  });
+}
+
+/**
+ * Fetches the transcript Google Meet produced for a meeting this app created,
+ * stores it, and leaves it READY for the existing analysis action — the same
+ * hand-off a manually pasted transcript gets.
+ *
+ * Reads with the *organiser's* grant: `meetings.space.created` only covers
+ * spaces created by that Google account, so nobody else's token could.
+ */
+export async function importGoogleMeetTranscript(
+  meetingId: string,
+): Promise<ActionResult<MeetingView>> {
+  return guarded(async () => {
+    const session = await requireSessionForAction();
+    await assertMeetingInWorkspace(meetingId, session.workspace.id);
+
+    const meeting = await db.meeting.findFirst({
+      where: { id: meetingId, workspaceId: session.workspace.id },
+      select: {
+        title: true,
+        source: true,
+        googleSpaceId: true,
+        endedAt: true,
+        createdBy: { select: { userId: true, user: { select: { name: true } } } },
+      },
+    });
+    if (!meeting) return fail(await message("errors.meeting.goneShort"));
+    if (meeting.source !== "GOOGLE_MEET" || !meeting.googleSpaceId) {
+      return fail(await message("errors.meeting.notGoogleMeeting"));
+    }
+    if (!meeting.createdBy) return fail(await message("errors.meeting.organiserGone"));
+
+    let fetched: Awaited<ReturnType<typeof fetchLatestMeetTranscript>>;
+    try {
+      fetched = await fetchLatestMeetTranscript(meeting.createdBy.userId, meeting.googleSpaceId);
+    } catch (error) {
+      if (error instanceof GoogleNotConfiguredError) {
+        return fail(await message("errors.meeting.googleNotConfigured"));
+      }
+      if (error instanceof GoogleNotConnectedError || error instanceof GoogleReconnectRequiredError) {
+        return fail(
+          meeting.createdBy.userId === session.userId
+            ? await message(
+                error instanceof GoogleNotConnectedError
+                  ? "errors.meeting.googleNotConnected"
+                  : "errors.meeting.googleReconnect",
+              )
+            : await message("errors.meeting.organiserNotConnected", {
+                name: meeting.createdBy.user.name,
+              }),
+        );
+      }
+      return fail(
+        await message("errors.meeting.googleTranscriptFailedWith", {
+          reason: error instanceof Error ? error.message : "unknown",
+        }),
+      );
+    }
+
+    if (!fetched) {
+      await db.transcript.upsert({
+        where: { meetingId },
+        update: { status: "AWAITING", source: "GOOGLE_MEET", failureReason: null },
+        create: { meetingId, status: "AWAITING", source: "GOOGLE_MEET" },
+      });
+      refresh();
+      return fail(await message("errors.meeting.noGoogleTranscript"));
+    }
+
+    const data = {
+      content: fetched.content,
+      entries: fetched.turns as never,
+      status: "READY" as const,
+      source: "GOOGLE_MEET" as const,
+      googleTranscriptName: fetched.transcriptName,
+      fetchedAt: new Date(),
+      failureReason: null,
+    };
+    await db.transcript.upsert({
+      where: { meetingId },
+      update: data,
+      create: { meetingId, ...data },
+    });
+    await db.meeting.update({
+      where: { id: meetingId },
+      data: {
+        googleConferenceId: fetched.conferenceRecordName,
+        endedAt: meeting.endedAt ?? new Date(),
+      },
+    });
+
+    await logActivity({
+      workspaceId: session.workspace.id,
+      actorMemberId: session.member.id,
+      type: "TRANSCRIPT_READY",
+      summary: `fetched the Google Meet transcript for “${meeting.title}”`,
+      meetingId,
+      metadata: { source: "GOOGLE_MEET" },
+    });
+
+    const view = await getMeeting(meetingId, session.workspace.id);
     if (!view) return fail(await message("errors.meeting.goneShort"));
     refresh();
     return ok(view);

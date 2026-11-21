@@ -185,6 +185,34 @@ export const errors = {
     "Google could not create the meeting.",
     "Google не смог создать встречу.",
   ],
+  "errors.meeting.googleReconnect": [
+    "Google Meet authorisation has expired or was revoked. Reconnect it in Settings.",
+    "Доступ к Google Meet истёк или был отозван. Переподключите его в настройках.",
+  ],
+  "errors.meeting.googleNotPermitted": [
+    "This account is not permitted to use Google Meet here.",
+    "Этому аккаунту не разрешено использовать здесь Google Meet.",
+  ],
+  "errors.meeting.notGoogleMeeting": [
+    "This meeting was not created through Google Meet, so there is no transcript to fetch from Google.",
+    "Эта встреча создана не через Google Meet, поэтому получить расшифровку из Google нельзя.",
+  ],
+  "errors.meeting.organiserGone": [
+    "The person who created this meeting is no longer in the workspace, so its Google transcript cannot be read.",
+    "Создатель встречи больше не в рабочем пространстве, поэтому расшифровку из Google прочитать нельзя.",
+  ],
+  "errors.meeting.organiserNotConnected": [
+    "Only the organiser’s Google account can read this transcript. Ask {name} to connect Google Meet in Settings.",
+    "Расшифровку может прочитать только аккаунт Google организатора. Попросите {name} подключить Google Meet в настройках.",
+  ],
+  "errors.meeting.noGoogleTranscript": [
+    "Google has no transcript for this meeting yet. Transcription must be switched on during the call, on a Workspace plan that includes it, and Google can take a while to finish it after the call ends.",
+    "У Google пока нет расшифровки этой встречи. Расшифровку нужно включить во время звонка на тарифе Workspace, где она есть; после звонка Google может готовить её некоторое время.",
+  ],
+  "errors.meeting.googleTranscriptFailedWith": [
+    "Google could not return the transcript: {reason}",
+    "Google не смог вернуть расшифровку: {reason}",
+  ],
   "errors.meeting.pasteLink": ["Paste the meeting link.", "Вставьте ссылку на встречу."],
   "errors.meeting.notMeetLink": [
     "That does not look like a Google Meet link (meet.google.com).",

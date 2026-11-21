@@ -15,7 +15,11 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { analyseMeeting } from "@/backend/actions/analysis";
-import { getTranscriptText, setMeetingStatus } from "@/backend/actions/meetings";
+import {
+  getTranscriptText,
+  importGoogleMeetTranscript,
+  setMeetingStatus,
+} from "@/backend/actions/meetings";
 import type {
   AnalysisView,
   MeetingStatus,
@@ -82,6 +86,7 @@ export function MeetingDetail({
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [transcriptText, setTranscriptText] = useState<string | null>(null);
   const [loadingTranscript, setLoadingTranscript] = useState(false);
+  const [fetchingGoogle, setFetchingGoogle] = useState(false);
   const [analysing, setAnalysing] = useState(false);
   const [now] = useState(() => new Date(serverNow));
   const router = useRouter();
@@ -99,6 +104,19 @@ export function MeetingDetail({
     setLoadingTranscript(false);
     if (result.ok) setTranscriptText(result.data.content);
     else toast.error(t("detail.loadTranscriptFailed"), { description: result.error });
+  }
+
+  async function fetchFromGoogle() {
+    setFetchingGoogle(true);
+    const result = await importGoogleMeetTranscript(meeting.id);
+    setFetchingGoogle(false);
+    if (!result.ok) {
+      toast.error(t("detail.fetchFromGoogleFailed"), { description: result.error });
+      return;
+    }
+    setMeeting(result.data);
+    setTranscriptText(null);
+    toast.success(t("detail.fetchedFromGoogle"));
   }
 
   async function runAnalysis() {
@@ -274,6 +292,18 @@ export function MeetingDetail({
               >
                 {t("detail.viewTranscript")}
               </Button>
+            )}
+            {meeting.source === "GOOGLE_MEET" && (
+              <Tooltip content={t("detail.fetchFromGoogleTip")}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void fetchFromGoogle()}
+                  loading={fetchingGoogle}
+                >
+                  {t("detail.fetchFromGoogle")}
+                </Button>
+              </Tooltip>
             )}
             <Button variant="outline" size="sm" onClick={() => setTranscriptOpen(true)}>
               {t(transcript?.hasContent ? "detail.replace" : "meetings.addTranscript")}

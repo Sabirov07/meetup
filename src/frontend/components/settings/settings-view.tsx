@@ -47,7 +47,15 @@ import {
 } from "@/frontend/components/ui/field";
 
 export type IntegrationState = {
-  google: { configured: boolean; missing: string[]; connected: boolean; email: string | null; scope: string | null };
+  google: {
+    configured: boolean;
+    missing: string[];
+    connected: boolean;
+    /** A grant is stored but can no longer be used. */
+    needsReconnect: boolean;
+    email: string | null;
+    scope: string | null;
+  };
   anthropic: { configured: boolean; missing: string[] };
   redirectUri: string;
 };
@@ -172,6 +180,11 @@ export function SettingsView({
                       <CircleCheck className="h-2.5 w-2.5" />
                       {t("common.connected")}
                     </Badge>
+                  ) : integrations.google.needsReconnect ? (
+                    <Badge tone="tone-warning">
+                      <AlertTriangle className="h-2.5 w-2.5" />
+                      {t("settings.google.reconnectBadge")}
+                    </Badge>
                   ) : integrations.google.configured ? (
                     <Badge tone="tone-warning">{t("common.notConnected")}</Badge>
                   ) : (
@@ -183,7 +196,11 @@ export function SettingsView({
                     ? t("settings.google.connectedBody", {
                         email: integrations.google.email ?? "",
                       })
-                    : t(
+                    : integrations.google.needsReconnect
+                      ? t("settings.google.reconnectBody", {
+                          email: integrations.google.email ?? "",
+                        })
+                      : t(
                         integrations.google.configured
                           ? "settings.google.configuredBody"
                           : "settings.google.missingBody",
@@ -193,7 +210,12 @@ export function SettingsView({
             </div>
 
             <div className="flex shrink-0 gap-2">
-              {integrations.google.connected ? (
+              {integrations.google.needsReconnect && integrations.google.configured && (
+                <Button variant="primary" size="sm" asChild>
+                  <a href="/api/google/connect">{t("settings.google.reconnect")}</a>
+                </Button>
+              )}
+              {integrations.google.connected || integrations.google.needsReconnect ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -274,11 +296,6 @@ export function SettingsView({
                   created: (
                     <code className="rounded-[3px] bg-surface px-1 font-mono">
                       meetings.space.created
-                    </code>
-                  ),
-                  readonly: (
-                    <code className="rounded-[3px] bg-surface px-1 font-mono">
-                      meetings.space.readonly
                     </code>
                   ),
                 })}
@@ -548,6 +565,16 @@ const googleNotices: Record<
     tone: "tone-warning",
     title: "settings.notice.not-configured.title",
     body: "settings.notice.not-configured.body",
+  },
+  "not-permitted": {
+    tone: "tone-danger",
+    title: "settings.notice.not-permitted.title",
+    body: "settings.notice.not-permitted.body",
+  },
+  unknown: {
+    tone: "tone-danger",
+    title: "settings.notice.unknown.title",
+    body: "settings.notice.unknown.body",
   },
 };
 

@@ -66,6 +66,13 @@ export const meetings = {
   "detail.transcript": ["Transcript", "Расшифровка"],
   "detail.viewTranscript": ["View transcript", "Посмотреть расшифровку"],
   "detail.replace": ["Replace", "Заменить"],
+  "detail.fetchFromGoogle": ["Fetch from Google Meet", "Получить из Google Meet"],
+  "detail.fetchFromGoogleTip": [
+    "Reads the transcript Google Meet produced for this call. Works only if transcription was switched on during the call.",
+    "Загружает расшифровку, которую сделал Google Meet. Работает, только если расшифровка была включена во время звонка.",
+  ],
+  "detail.fetchedFromGoogle": ["Transcript fetched from Google Meet", "Расшифровка получена из Google Meet"],
+  "detail.fetchFromGoogleFailed": ["Could not fetch the transcript", "Не удалось получить расшифровку"],
   "detail.loadTranscriptFailed": [
     "Could not load the transcript",
     "Не удалось загрузить расшифровку",
