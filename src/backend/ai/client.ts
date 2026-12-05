@@ -25,12 +25,24 @@ export class AiNotConfiguredError extends Error {
   }
 }
 
+/**
+ * The key as pasted into a hosting dashboard often carries debris: surrounding
+ * whitespace, quotes copied from a .env file, or a stray "KEY=" prefix. Any of
+ * those makes Anthropic answer 401 "invalid x-api-key", so strip them here.
+ */
+function readApiKey(): string {
+  let value = process.env.ANTHROPIC_API_KEY?.trim() ?? "";
+  value = value.replace(/^ANTHROPIC_API_KEY\s*=\s*/, "").trim();
+  value = value.replace(/^["'`]+|["'`]+$/g, "").trim();
+  return value;
+}
+
 export function getClient(): Anthropic {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = readApiKey();
   if (!apiKey) throw new AiNotConfiguredError();
   return new Anthropic({ apiKey });
 }
 
 export function isAiConfigured(): boolean {
-  return Boolean(process.env.ANTHROPIC_API_KEY);
+  return Boolean(readApiKey());
 }

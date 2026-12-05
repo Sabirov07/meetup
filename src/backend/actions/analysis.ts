@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { z } from "zod";
+import Anthropic from "@anthropic-ai/sdk";
 import { db } from "@/backend/db";
 import { assertMeetingInWorkspace, requireSessionForAction } from "@/backend/auth/guards";
 import { getMeeting } from "@/backend/data/meetings";
@@ -141,7 +142,9 @@ export async function analyseMeeting(meetingId: string): Promise<ActionResult<Me
       const reason =
         error instanceof AiNotConfiguredError
           ? error.message
-          : error instanceof Error
+          : error instanceof Anthropic.AuthenticationError
+            ? await message("errors.analysis.invalidKey")
+            : error instanceof Error
             ? error.message
             : await message("errors.analysis.failed");
 
