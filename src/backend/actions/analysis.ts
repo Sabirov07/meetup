@@ -8,6 +8,7 @@ import { assertMeetingInWorkspace, requireSessionForAction } from "@/backend/aut
 import { getMeeting } from "@/backend/data/meetings";
 import { getTask } from "@/backend/data/tasks";
 import { AiNotConfiguredError, analyseTranscript, isAiConfigured } from "@/backend/ai/extract";
+import { describeApiKey } from "@/backend/ai/client";
 import {
   TASK_CATEGORIES,
   TASK_PRIORITIES,
@@ -143,7 +144,7 @@ export async function analyseMeeting(meetingId: string): Promise<ActionResult<Me
         error instanceof AiNotConfiguredError
           ? error.message
           : error instanceof Anthropic.AuthenticationError
-            ? await message("errors.analysis.invalidKey")
+            ? await message("errors.analysis.invalidKey", { key: describeApiKey() })
             : error instanceof Error
             ? error.message
             : await message("errors.analysis.failed");

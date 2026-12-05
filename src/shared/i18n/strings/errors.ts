@@ -285,8 +285,8 @@ export const errors = {
     "Расшифровка ещё не готова.",
   ],
   "errors.analysis.invalidKey": [
-    "Anthropic rejected the API key (401). Check ANTHROPIC_API_KEY in your hosting environment — no quotes or spaces — and redeploy.",
-    "Anthropic отклонил API-ключ (401). Проверьте ANTHROPIC_API_KEY в окружении хостинга — без кавычек и пробелов — и сделайте редеплой.",
+    "Anthropic rejected the API key (401). Check ANTHROPIC_API_KEY in your hosting environment — no quotes or spaces — and redeploy. Server is using: {key}.",
+    "Anthropic отклонил API-ключ (401). Проверьте ANTHROPIC_API_KEY в окружении хостинга — без кавычек и пробелов — и сделайте редеплой. Сервер использует: {key}.",
   ],
   "errors.analysis.failed": ["The analysis failed.", "Анализ не удался."],
   "errors.analysis.approvalInvalid": [

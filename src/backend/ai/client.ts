@@ -43,6 +43,19 @@ export function getClient(): Anthropic {
   return new Anthropic({ apiKey });
 }
 
+/**
+ * A safe description of the key and host the server is really using, so a
+ * rejected key can be compared against the dashboard without exposing it.
+ */
+export function describeApiKey(): string {
+  const key = readApiKey();
+  const host = (process.env.ANTHROPIC_BASE_URL?.trim() || "https://api.anthropic.com").replace(
+    /^https?:\/\//,
+    "",
+  );
+  return `…${key.slice(-4)}, ${key.length} chars, ${host}`;
+}
+
 export function isAiConfigured(): boolean {
   return Boolean(readApiKey());
 }
