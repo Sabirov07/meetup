@@ -105,7 +105,8 @@ export async function createStatus(
 
 const updateInput = z.object({
   id: z.string().min(1),
-  label: labelField.optional(),
+  // Empty is allowed here only for a built-in: it brings back the translated name.
+  label: z.string().trim().max(STATUS_LABEL_MAX).optional(),
   tone: toneField.optional(),
 });
 
@@ -120,12 +121,14 @@ export async function updateStatus(
       return fail(await message(key === "errors.status.needsName" ? key : "errors.status.invalid"));
     }
     const row = await assertStatusInWorkspace(parsed.data.id, session.workspace.id);
+    if (parsed.data.label === "" && !row.builtin) return fail(await message("errors.status.needsName"));
 
     await db.taskStatusDefinition.update({
       where: { id: row.id },
       data: {
-        // A built-in keeps its translated name; only its colour can change.
-        ...(parsed.data.label !== undefined && !row.builtin ? { label: parsed.data.label } : {}),
+        // Any member may rename any status. A built-in with an empty label
+        // falls back to its translated name.
+        ...(parsed.data.label !== undefined ? { label: parsed.data.label } : {}),
         ...(parsed.data.tone !== undefined ? { tone: parsed.data.tone } : {}),
       },
     });

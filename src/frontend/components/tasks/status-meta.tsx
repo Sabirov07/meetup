@@ -20,15 +20,16 @@ export type StatusPresentation = {
 };
 
 /**
- * How one status is shown: a built-in is translated from its key, a custom
- * one carries its own name and colour on its definition.
+ * How one status is shown: a built-in is translated from its key unless the
+ * team renamed it, a custom one carries its own name and colour on its
+ * definition.
  */
 export function presentStatus(def: TaskStatusDef, t: Translate): StatusPresentation {
   if (isBuiltinStatus(def.key)) {
     return {
       key: def.key,
-      label: t(`status.${def.key}.label`),
-      short: t(`status.${def.key}.short`),
+      label: def.label || t(`status.${def.key}.label`),
+      short: def.label || t(`status.${def.key}.short`),
       tone: toneClass(def.tone || statusMeta[def.key].tone.replace("tone-", "")),
       builtin: true,
     };

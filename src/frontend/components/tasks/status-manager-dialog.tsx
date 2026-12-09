@@ -203,7 +203,9 @@ function StatusRow({
     if (draft === null) return;
     const label = draft.trim();
     setDraft(null);
-    if (label && label !== status.label) onRename(label);
+    if (label === presented.label) return;
+    // Clearing a built-in's name brings back its translated default.
+    if (label || status.builtin) onRename(label);
   }
 
   return (
@@ -227,29 +229,23 @@ function StatusRow({
 
       <TonePicker name={presented.label} value={status.tone} onChange={onTone} disabled={disabled} />
 
-      {status.builtin ? (
-        <span className="min-w-0 flex-1 truncate px-1 text-[13px] text-text">
-          {presented.label}
-        </span>
-      ) : (
-        <input
-          value={draft ?? status.label}
-          onChange={(event) => setDraft(event.target.value)}
-          onFocus={() => setDraft(status.label)}
-          onBlur={commitName}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") event.currentTarget.blur();
-            if (event.key === "Escape") {
-              setDraft(null);
-              event.currentTarget.blur();
-            }
-          }}
-          maxLength={STATUS_LABEL_MAX}
-          disabled={disabled}
-          aria-label={t("tasks.statuses.rename", { name: presented.label })}
-          className="h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-[13px] text-text outline-none transition-colors hover:border-line focus:border-line-strong focus:bg-canvas"
-        />
-      )}
+      <input
+        value={draft ?? presented.label}
+        onChange={(event) => setDraft(event.target.value)}
+        onFocus={() => setDraft(presented.label)}
+        onBlur={commitName}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+          if (event.key === "Escape") {
+            setDraft(null);
+            event.currentTarget.blur();
+          }
+        }}
+        maxLength={STATUS_LABEL_MAX}
+        disabled={disabled}
+        aria-label={t("tasks.statuses.rename", { name: presented.label })}
+        className="h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1 text-[13px] text-text outline-none transition-colors hover:border-line focus:border-line-strong focus:bg-canvas"
+      />
 
       {status.builtin ? (
         <span className="shrink-0 px-1 text-2xs text-text-faint">{t("tasks.statuses.builtin")}</span>

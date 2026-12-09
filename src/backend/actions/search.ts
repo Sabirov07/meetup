@@ -87,9 +87,9 @@ export async function searchWorkspace(query: string): Promise<ActionResult<Searc
           id: t.id,
           title: t.title,
           status: t.status,
-          statusLabel: isBuiltinStatus(t.status)
-            ? translate(`status.${t.status}.label`)
-            : findStatus(statuses, t.status).label,
+          statusLabel:
+            findStatus(statuses, t.status).label ||
+            (isBuiltinStatus(t.status) ? translate(`status.${t.status}.label`) : t.status),
           statusTone: toneClass(findStatus(statuses, t.status).tone),
           priority: t.priority,
           ownerName: t.owner?.user.name ?? null,

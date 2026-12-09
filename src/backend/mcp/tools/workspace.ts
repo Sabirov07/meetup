@@ -150,7 +150,7 @@ export function registerWorkspaceTools(server: McpServer) {
     "manage_status",
     {
       description:
-        "Add, rename/recolour, or delete a custom task status (a board column). The four built-ins (TODO, IN_PROGRESS, BLOCKED, COMPLETED) can only be recoloured. Deleting a status moves its tasks back to TODO.",
+        "Add, rename/recolour, or delete a custom task status (a board column). The four built-ins (TODO, IN_PROGRESS, BLOCKED, COMPLETED) can be renamed and recoloured but not deleted. Deleting a status moves its tasks back to TODO.",
       inputSchema: {
         action: z.enum(["create", "update", "delete"]),
         workspace: workspaceArg,
@@ -224,9 +224,6 @@ export function registerWorkspaceTools(server: McpServer) {
         return json({ deleted: true, status: row.label, tasksMovedToTodo: moved });
       }
 
-      if (row.builtin && args.label !== undefined) {
-        throw new Error(`${row.key} is built in; its name is translated by the app and cannot be changed. Its tone can.`);
-      }
       const data = {
         ...(args.label !== undefined ? { label: args.label } : {}),
         ...(args.tone !== undefined ? { tone: args.tone } : {}),
