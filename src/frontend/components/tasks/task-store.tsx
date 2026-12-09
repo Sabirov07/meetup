@@ -21,6 +21,16 @@ import type {
 } from "@/shared/domain/types";
 import { BUILTIN_STATUS_DEFAULTS } from "@/shared/domain/statuses";
 import { emptyFilters, type TaskFilters } from "@/shared/domain/filters";
+import { useI18n } from "@/frontend/i18n";
+import { Button } from "@/frontend/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/frontend/components/ui/dialog";
 
 /**
  * Holds the workspace's tasks on the client.
@@ -131,6 +141,7 @@ type TaskStore = {
     },
   ) => void;
   patch: (id: string, change: Parameters<typeof updateTask>[0]) => void;
+  /** Asks the person to confirm, then deletes the task. */
   remove: (id: string) => void;
 };
 
@@ -302,7 +313,7 @@ export function TaskStoreProvider({
     [upsertTask],
   );
 
-  const remove = useCallback((id: string) => {
+  const deleteNow = useCallback((id: string) => {
     let snapshot: TaskView[] = [];
     setTasks((prev) => {
       snapshot = prev;
@@ -322,6 +333,12 @@ export function TaskStoreProvider({
       }
     });
   }, []);
+
+  // Every delete entry point (row menu, table menu, detail sheet) goes through
+  // `remove`, so the confirmation lives here once.
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const remove = useCallback((id: string) => setConfirmingId(id), []);
+  const confirming = confirmingId ? tasks.find((task) => task.id === confirmingId) : undefined;
 
   const value = useMemo<TaskStore>(
     () => ({
@@ -364,5 +381,47 @@ export function TaskStoreProvider({
     ],
   );
 
-  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+  return (
+    <StoreContext.Provider value={value}>
+      {children}
+      <ConfirmDeleteDialog
+        title={confirming?.title ?? null}
+        onCancel={() => setConfirmingId(null)}
+        onConfirm={() => {
+          if (confirmingId) deleteNow(confirmingId);
+          setConfirmingId(null);
+        }}
+      />
+    </StoreContext.Provider>
+  );
+}
+
+function ConfirmDeleteDialog({
+  title,
+  onCancel,
+  onConfirm,
+}: {
+  title: string | null;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <Dialog open={title !== null} onOpenChange={(open) => !open && onCancel()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("tasks.delete.title")}</DialogTitle>
+          <DialogDescription>{t("tasks.delete.body", { title: title ?? "" })}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onCancel}>
+            {t("common.cancel")}
+          </Button>
+          <Button variant="danger" onClick={onConfirm} autoFocus>
+            {t("common.delete")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }

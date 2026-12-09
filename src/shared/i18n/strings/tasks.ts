@@ -269,6 +269,11 @@ export const tasks = {
   "detail.editAllFields": ["Edit all fields", "Изменить все поля"],
   "detail.editTask": ["Edit task", "Изменить задачу"],
   "detail.deleteTask": ["Delete task", "Удалить задачу"],
+  "tasks.delete.title": ["Delete this task?", "Удалить эту задачу?"],
+  "tasks.delete.body": [
+    "“{title}” will be permanently deleted with its steps, discussion and files. This cannot be undone.",
+    "«{title}» будет удалена навсегда вместе с шагами, обсуждением и файлами. Это нельзя отменить.",
+  ],
   "detail.property.status": ["Status", "Статус"],
   "detail.property.assignee": ["Assignee", "Исполнитель"],
   "detail.property.alsoOn": ["Also on it", "Также участвуют"],
