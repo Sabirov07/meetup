@@ -7,6 +7,7 @@ import { daysUntil, isOverdue, sortTasks, unmetDependencies } from "@/shared/dom
 import { buildRecommendations } from "@/shared/domain/recommendations";
 import { parseFlowchartDocument } from "@/shared/domain/flowchart";
 import { mentionsIn } from "@/shared/domain/mentions";
+import { notifyOfMessage, renotifyMentions } from "@/backend/notifications/discussion";
 import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtasks";
 import { TASK_CATEGORIES, TASK_PRIORITIES, type TaskView } from "@/shared/domain/types";
 import {
@@ -858,6 +859,12 @@ export function registerTaskTools(server: McpServer) {
         data: { taskId, authorMemberId: actor.id, kind: "MESSAGE", body, mentionedMemberIds: memberIds },
         select: { id: true },
       });
+      await notifyOfMessage({
+        taskId,
+        commentId: comment.id,
+        authorMemberId: actor.id,
+        mentionedMemberIds: memberIds,
+      });
       await logAll(task.workspaceId, actor.id, { taskId }, [
         {
           type: "TASK_COMMENTED",
@@ -909,6 +916,12 @@ export function registerTaskTools(server: McpServer) {
       await db.taskComment.update({
         where: { id: row.id },
         data: { body: args.body, mentionedMemberIds: memberIds, mentionsAi: false, editedAt: new Date() },
+      });
+      await renotifyMentions({
+        taskId: row.task.id,
+        commentId: row.id,
+        authorMemberId: row.authorMemberId,
+        mentionedMemberIds: memberIds,
       });
       return json({ edited: true });
     },

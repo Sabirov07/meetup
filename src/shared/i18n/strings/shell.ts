@@ -21,6 +21,19 @@ export const shell = {
     "Сейчас ничего не требует вашего внимания.",
   ],
   "header.createTask": ["Create a task", "Создать задачу"],
+
+  // Messages said to this person in a discussion. Russian uses the present
+  // tense so the verb does not have to agree with the gender of a name.
+  "notifications.mentioned": ["{name} mentioned you", "{name} упоминает вас"],
+  "notifications.replied": ["{name} replied in a discussion", "{name} отвечает в обсуждении"],
+  "notifications.aiAnswered": [
+    "The assistant answered your question",
+    "Ответ ассистента на ваш вопрос готов",
+  ],
+  "notifications.inTask": ["in “{task}”", "в задаче «{task}»"],
+  "notifications.open": ["Open", "Открыть"],
+  "notifications.markAllRead": ["Mark all as read", "Прочитать все"],
+  "notifications.unread": ["{count} unread", "Непрочитанных: {count}"],
   "header.newTask": ["New task", "Новая задача"],
   "header.startMeeting": ["Start meeting", "Начать встречу"],
 

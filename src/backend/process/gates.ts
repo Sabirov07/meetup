@@ -1,5 +1,6 @@
 import { db } from "@/backend/db";
 import { mentionsIn } from "@/shared/domain/mentions";
+import { notifyOfMessage } from "@/backend/notifications/discussion";
 import {
   ACTION_TARGET,
   STAGE_NAME,
@@ -245,7 +246,7 @@ export async function performProcessAction(input: {
       comment,
       roster.map((m) => ({ id: m.id, name: m.user.name })),
     );
-    await db.taskComment.create({
+    const posted = await db.taskComment.create({
       data: {
         taskId: task.id,
         authorMemberId: input.actorMemberId,
@@ -253,6 +254,13 @@ export async function performProcessAction(input: {
         body: comment,
         mentionedMemberIds: memberIds,
       },
+      select: { id: true },
+    });
+    await notifyOfMessage({
+      taskId: task.id,
+      commentId: posted.id,
+      authorMemberId: input.actorMemberId,
+      mentionedMemberIds: memberIds,
     });
   }
 

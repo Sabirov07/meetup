@@ -6,6 +6,7 @@ import { listMyWorkspaces } from "@/backend/data/team";
 import { countUnfiledTasks, listSpaces } from "@/backend/data/spaces";
 import { listStatuses } from "@/backend/data/statuses";
 import { isAiConfigured } from "@/backend/ai/client";
+import { listUnreadNotifications } from "@/backend/notifications/discussion";
 import { googleIntegrationStatus } from "@/backend/google/config";
 import { getConnectedAccount } from "@/backend/google/oauth";
 import { AppShell } from "@/frontend/components/shell/app-shell";
@@ -25,9 +26,18 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   const now = new Date();
 
   const session = await requireSession();
-  const [shell, workspaces, spaces, statuses, unfiledCount, preference, googleAccount] =
-    await Promise.all([
+  const [
+    shell,
+    notifications,
+    workspaces,
+    spaces,
+    statuses,
+    unfiledCount,
+    preference,
+    googleAccount,
+  ] = await Promise.all([
     getShellData(session, now),
+    listUnreadNotifications(session.member.id, session.workspace.id),
     listMyWorkspaces(session.userId, session.workspace.id),
     listSpaces(session.workspace.id),
     listStatuses(session.workspace.id),
@@ -52,6 +62,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       counterpart={shell.counterpart}
       counts={shell.counts}
       alerts={shell.alerts}
+      notifications={notifications}
       google={{
         configured: googleStatus.configured,
         connected: Boolean(googleAccount),

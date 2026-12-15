@@ -119,6 +119,10 @@
   --animate-slide-in-right: slide-in-right 0.22s var(--ease-out-quart);
   --animate-slide-down: slide-down 0.15s var(--ease-out-quart);
   --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+  /* The one thing allowed to keep moving: something was said to this person
+     and they have not read it. With motion reduced it settles into a still
+     halo rather than disappearing. */
+  --animate-glow: glow 2.2s ease-in-out infinite;
 }
 
 @keyframes fade-in {
@@ -140,6 +144,18 @@
 @keyframes shimmer {
   0%, 100% { opacity: 0.45; }
   50% { opacity: 0.8; }
+}
+@keyframes glow {
+  0%, 100% {
+    box-shadow:
+      0 0 0 0 color-mix(in oklab, var(--color-accent) 0%, transparent),
+      0 0 8px 0 color-mix(in oklab, var(--color-accent) 55%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px color-mix(in oklab, var(--color-accent) 22%, transparent),
+      0 0 18px 3px color-mix(in oklab, var(--color-accent) 70%, transparent);
+  }
 }
 
 /* ===========================================================================

@@ -42,6 +42,7 @@ import {
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/frontend/components/ui/menu";
 import { RelativeTime } from "@/frontend/components/ui/relative-time";
 import { DocContent } from "@/frontend/components/doc/doc-content";
+import { useNotifications } from "@/frontend/components/shell/notifications";
 import { CommentImages, useCommentImages } from "./comment-images";
 import { SketchView } from "./discussion-sketch";
 import { MentionInput } from "./mention-input";
@@ -119,6 +120,42 @@ export function Discussion({
     };
   }, [task.id, reloads]);
 
+  // Notifications about this thread, while it is on screen. One whose message
+  // is already shown has been read, and is cleared. One whose message is not
+  // shown means somebody has written since the thread was loaded — so the
+  // thread is loaded again, which is what makes a reply appear on its own.
+  const notifications = useNotifications();
+  const { markTaskRead } = notifications;
+  const aboutThis = notifications.items.filter((item) => item.taskId === task.id);
+  const shownIds = comments === null ? null : new Set(comments.map((comment) => comment.id));
+  const hasRead = shownIds !== null && aboutThis.some((item) => shownIds.has(item.commentId));
+  const unseen =
+    shownIds === null
+      ? ""
+      : aboutThis
+          .filter((item) => !shownIds.has(item.commentId))
+          .map((item) => item.id)
+          .join(",");
+  // Asked for once per set of messages, so one that was deleted before it
+  // could be loaded does not keep the thread reloading.
+  const reloadedForUnseen = useRef("");
+  /** False once the discussion has been closed, while an answer may still be on its way. */
+  const onScreen = useRef(true);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (hasRead) markTaskRead(task.id);
+  }, [hasRead, markTaskRead, task.id]);
+  useEffect(() => {
+    if (!unseen || unseen === reloadedForUnseen.current) return;
+    reloadedForUnseen.current = unseen;
+    setReloads((value) => value + 1);
+  }, [unseen]);
+
   const endRef = useRef<HTMLDivElement>(null);
   const count = comments?.length ?? task.commentCount;
 
@@ -166,8 +203,12 @@ export function Discussion({
     setFailed(null);
     void answerWithAi({ taskId: task.id, commentId })
       .then((result) => {
-        if (result.ok) sync(result.data);
-        else {
+        if (result.ok) {
+          sync(result.data);
+          // Whoever asked is told the answer has arrived, in case they went
+          // elsewhere while it was written. Still here, they are looking at it.
+          if (onScreen.current) markTaskRead(task.id);
+        } else {
           setFailed(commentId);
           toast.error(t("discussion.ai.failed"), { description: result.error });
         }

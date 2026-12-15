@@ -18,7 +18,9 @@ import { TaskIntakeDialog } from "@/frontend/components/tasks/task-intake-dialog
 import { useI18n } from "@/frontend/i18n";
 import { CommandPalette } from "./command-palette";
 import { CreateActionsProvider } from "./create-actions";
+import type { NotificationView } from "@/backend/notifications/discussion";
 import { Header, type HeaderAlert } from "./header";
+import { NotificationsProvider } from "./notifications";
 import { Sidebar, type NavCounts } from "./sidebar";
 
 /**
@@ -37,6 +39,7 @@ export function AppShell({
   counterpart,
   counts,
   alerts,
+  notifications,
   google,
   aiConfigured,
   initialCollapsed,
@@ -55,6 +58,8 @@ export function AppShell({
   counterpart: MemberSummary | null;
   counts: NavCounts;
   alerts: HeaderAlert[];
+  /** Messages said to this person that they have not read yet. */
+  notifications: NotificationView[];
   google: GoogleState;
   /** Whether a model key is present, so intake can explain itself when not. */
   aiConfigured: boolean;
@@ -161,6 +166,7 @@ export function AppShell({
   );
 
   return (
+    <NotificationsProvider initial={notifications}>
     <div className="flex min-h-dvh">
       {/* Desktop sidebar */}
       <aside
@@ -246,5 +252,6 @@ export function AppShell({
         quiet={handover}
       />
     </div>
+    </NotificationsProvider>
   );
 }

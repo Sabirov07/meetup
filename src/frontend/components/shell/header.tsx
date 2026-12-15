@@ -3,19 +3,28 @@
 import { Bell, ChevronRight, Plus, Search, Video } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import type { MemberSummary, WorkspaceSummary } from "@/shared/domain/types";
 import type { ShellAlert, ShellAlertId } from "@/backend/data/overview";
 import type { TranslationKey } from "@/shared/i18n";
 import { useI18n } from "@/frontend/i18n";
+import { cn } from "@/frontend/lib/utils";
 import { Badge, Count, Kbd } from "@/frontend/components/ui/badge";
 import { Button } from "@/frontend/components/ui/button";
 import { Tooltip } from "@/frontend/components/ui/feedback";
+import { RelativeTime } from "@/frontend/components/ui/relative-time";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/frontend/components/ui/menu";
 import { findNavItem } from "./nav";
+import {
+  notificationDetail,
+  notificationHref,
+  notificationTitle,
+  useNotifications,
+} from "./notifications";
 import { SidebarTrigger } from "./sidebar";
 import { ThemeInlineToggle } from "./theme-switch";
 
@@ -100,6 +109,12 @@ export function Header({
   const pathname = usePathname();
   const { t } = useI18n();
   const navItem = findNavItem(pathname);
+  // Messages said to this person. Unlike the alerts beside them, these are
+  // news: they arrive, and they are gone once read. That is what the bell
+  // glows for — a condition that has been true all week should not pulse.
+  const { items: unread, markTaskRead, markAllRead } = useNotifications();
+  const [bellOpen, setBellOpen] = useState(false);
+  const bellCount = unread.length + alerts.length;
 
   const title =
     navItem?.href === "/team-tasks"
@@ -159,35 +174,93 @@ export function Header({
         </Button>
 
         {/* Notifications */}
-        <Popover>
+        <Popover open={bellOpen} onOpenChange={setBellOpen}>
           <PopoverTrigger asChild>
             <button
               aria-label={
-                alerts.length > 0
-                  ? t("header.notificationsWithCount", { count: alerts.length })
+                bellCount > 0
+                  ? t("header.notificationsWithCount", { count: bellCount })
                   : t("header.notifications")
               }
-              className="relative rounded-md p-1.5 text-text-secondary transition-colors hover:bg-hover hover:text-text"
+              className={cn(
+                "relative rounded-md p-1.5 transition-colors",
+                unread.length > 0
+                  ? "animate-glow bg-accent-dim text-accent-bright"
+                  : "text-text-secondary hover:bg-hover hover:text-text",
+              )}
             >
               <Bell className="h-4 w-4" />
-              {alerts.length > 0 && (
-                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent ring-2 ring-canvas" />
+              {unread.length > 0 ? (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent-solid px-1 text-[10px] font-semibold leading-none text-white ring-2 ring-canvas">
+                  {unread.length > 9 ? "9+" : unread.length}
+                </span>
+              ) : (
+                alerts.length > 0 && (
+                  <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent ring-2 ring-canvas" />
+                )
               )}
             </button>
           </PopoverTrigger>
-          <PopoverContent className="w-[20rem] p-0">
-            <div className="flex items-center justify-between border-b border-line px-3 py-2">
+          <PopoverContent className="w-[min(22rem,calc(100vw-1.5rem))] p-0">
+            <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
               <span className="text-[13px] font-medium text-text">
                 {t("header.needsAttention")}
               </span>
-              {pendingReview > 0 && (
-                <Link href="/review" className="text-2xs text-accent-bright hover:underline">
-                  {t("header.reviewCount", { count: pendingReview })}
-                </Link>
+              {unread.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={markAllRead}
+                  className="text-2xs text-accent-bright hover:underline"
+                >
+                  {t("notifications.markAllRead")}
+                </button>
+              ) : (
+                pendingReview > 0 && (
+                  <Link href="/review" className="text-2xs text-accent-bright hover:underline">
+                    {t("header.reviewCount", { count: pendingReview })}
+                  </Link>
+                )
               )}
             </div>
-            <div className="max-h-[18rem] overflow-y-auto">
-              {alerts.length === 0 ? (
+            <div className="max-h-[min(26rem,70dvh)] overflow-y-auto">
+              {unread.map((item) => {
+                const detail = notificationDetail(item, t);
+                return (
+                  <Link
+                    key={item.id}
+                    href={notificationHref(item)}
+                    onClick={() => {
+                      // Opening the discussion clears it on the server; this
+                      // only stops it lingering in the list on the way there.
+                      markTaskRead(item.taskId);
+                      setBellOpen(false);
+                    }}
+                    className="flex items-start gap-2.5 border-b border-line bg-accent-dim/45 px-3 py-2.5 transition-colors hover:bg-accent-dim/70"
+                  >
+                    <span className="animate-glow mt-1 h-2 w-2 shrink-0 rounded-full bg-accent" />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className="min-w-0 truncate text-xs font-semibold text-text">
+                          {notificationTitle(item, t)}
+                        </span>
+                        <span className="shrink-0 text-2xs text-text-faint">
+                          <RelativeTime value={item.createdAt} />
+                        </span>
+                      </span>
+                      <span className="mt-0.5 block truncate text-2xs text-text-secondary">
+                        {t("notifications.inTask", { task: item.taskTitle })}
+                      </span>
+                      {detail && (
+                        <span className="mt-1 line-clamp-2 block text-2xs leading-4 text-text-muted">
+                          {detail}
+                        </span>
+                      )}
+                    </span>
+                  </Link>
+                );
+              })}
+
+              {bellCount === 0 ? (
                 <p className="px-3 py-6 text-center text-xs text-text-faint">
                   {t("header.nothingNeedsYou")}
                 </p>

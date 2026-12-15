@@ -122,6 +122,15 @@ enum CommentKind {
   AI_ANSWER
 }
 
+/// Why a message in a discussion was brought to someone's attention.
+enum NotificationKind {
+  /// They were named in it with an @mention.
+  MENTION
+  /// It was posted in a discussion they had already written in, or it is the
+  /// assistant's answer to their question.
+  REPLY
+}
+
 enum ActivityType {
   TASK_CREATED
   TASK_UPDATED
@@ -332,6 +341,7 @@ model WorkspaceMember {
   meetingParticipation MeetingParticipant[]
   activity             ActivityEvent[]
   comments             TaskComment[]
+  notifications        Notification[]
   proposalsOwned       TaskProposal[]       @relation("ProposalSuggestedOwner")
   proposalsReviewed    TaskProposal[]       @relation("ProposalReviewer")
   sentInvites          WorkspaceInvite[]    @relation("InviteAuthor")
@@ -746,12 +756,13 @@ model Task {
   dependents   TaskDependency[] @relation("BlockingTask")
 
   /// Everyone else on the task beside the owner. See `TaskAssignee`.
-  assignees   TaskAssignee[]
-  subtasks    Subtask[]
-  comments    TaskComment[]
-  attachments Attachment[]
-  activity    ActivityEvent[]
-  proposal    TaskProposal?
+  assignees     TaskAssignee[]
+  subtasks      Subtask[]
+  comments      TaskComment[]
+  notifications Notification[]
+  attachments   Attachment[]
+  activity      ActivityEvent[]
+  proposal      TaskProposal?
 
   @@index([workspaceId, status])
   @@index([workspaceId, ownerMemberId, status])
@@ -982,8 +993,43 @@ model TaskComment {
   answers TaskComment?     @relation("CommentAnswer", fields: [answersId], references: [id], onDelete: Cascade)
   answer  TaskComment?     @relation("CommentAnswer")
 
+  notifications Notification[]
+
   @@index([taskId, createdAt])
   @@map("task_comments")
+}
+
+/// A message in a discussion, brought to one person's attention.
+///
+/// The header's other alerts are derived from where the work stands — an
+/// overdue task is overdue until it is not — and need no table. This cannot
+/// be: whether someone has seen a message said to them is a fact about them,
+/// not about the task, so it is written down. One row per person per message,
+/// cleared by `readAt` when they open the discussion it is in.
+///
+/// It hangs off the message, so deleting the message takes the notification
+/// with it: nobody is sent to a conversation that is no longer there.
+model Notification {
+  id                String           @id @default(cuid())
+  recipientMemberId String
+  kind              NotificationKind
+  taskId            String
+  commentId         String
+  /// Null until the recipient has opened the discussion.
+  readAt            DateTime?
+  createdAt         DateTime         @default(now())
+
+  recipient WorkspaceMember @relation(fields: [recipientMemberId], references: [id], onDelete: Cascade)
+  task      Task            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  comment   TaskComment     @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  /// One message reaches a person once, however many reasons there were.
+  @@unique([recipientMemberId, commentId])
+  /// The bell's read: this person's unread, newest first.
+  @@index([recipientMemberId, readAt, createdAt])
+  @@index([taskId])
+  @@index([commentId])
+  @@map("notifications")
 }
 
 // ---------------------------------------------------------------------------

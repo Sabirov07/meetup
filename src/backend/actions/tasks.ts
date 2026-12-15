@@ -19,6 +19,12 @@ import {
   splitCommentImages,
 } from "@/shared/domain/comment-images";
 import { mentionsIn } from "@/shared/domain/mentions";
+import {
+  markNotificationsRead,
+  notifyOfAnswer,
+  notifyOfMessage,
+  renotifyMentions,
+} from "@/backend/notifications/discussion";
 import { hasAdvice, type Advice } from "@/shared/domain/sketch";
 import {
   TASK_CATEGORIES,
@@ -786,6 +792,13 @@ export async function addComment(input: {
       select: { id: true },
     });
 
+    await notifyOfMessage({
+      taskId: input.taskId,
+      commentId: created.id,
+      authorMemberId: session.member.id,
+      mentionedMemberIds: memberIds,
+    });
+
     await logActivity({
       workspaceId: session.workspace.id,
       actorMemberId: session.member.id,
@@ -857,6 +870,13 @@ export async function updateComment(input: {
     await db.taskComment.update({
       where: { id: input.commentId },
       data: { body, mentionedMemberIds: memberIds, mentionsAi, editedAt: new Date() },
+    });
+
+    await renotifyMentions({
+      taskId: input.taskId,
+      commentId: input.commentId,
+      authorMemberId: existing.authorMemberId,
+      mentionedMemberIds: memberIds,
     });
 
     refresh();
@@ -947,7 +967,7 @@ export async function answerWithAi(input: {
       return fail(await message("errors.discussion.emptyAnswer"));
     }
 
-    await db.taskComment.create({
+    const answer = await db.taskComment.create({
       data: {
         taskId: input.taskId,
         // No author: an assistant message belongs to no member, which is what
@@ -959,6 +979,15 @@ export async function answerWithAi(input: {
         advice: advice as never,
         model: result.model,
       },
+      select: { id: true },
+    });
+
+    // An answer takes most of a minute, and the thread says "you can keep
+    // working" — so whoever asked may be somewhere else by now.
+    await notifyOfAnswer({
+      taskId: input.taskId,
+      answerCommentId: answer.id,
+      askedByMemberId: question.author?.id ?? null,
     });
 
     refresh();
@@ -1020,12 +1049,19 @@ function toAdvice(extracted: ExtractedAdvice): Advice {
   };
 }
 
-/** Loads the discussion on demand when the detail drawer opens. */
+/**
+ * Loads the discussion on demand when the detail drawer opens.
+ *
+ * Being handed the thread is what reading it means here, so this is also where
+ * this person's notifications about it are cleared.
+ */
 export async function fetchComments(taskId: string): Promise<ActionResult<CommentView[]>> {
   return guarded(async () => {
     const session = await requireSessionForAction();
     await assertTaskInWorkspace(taskId, session.workspace.id);
-    return ok(await listComments(taskId, session.workspace.id));
+    const comments = await listComments(taskId, session.workspace.id);
+    await markNotificationsRead(session.member.id, session.workspace.id, taskId);
+    return ok(comments);
   });
 }
 
