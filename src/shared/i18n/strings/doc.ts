@@ -40,6 +40,12 @@ export const doc = {
 
   "doc.fullSize": ["Full size", "Во весь размер"],
   "doc.download": ["Download", "Скачать"],
+  "doc.imageGone": ["Image unavailable", "Изображение недоступно"],
+  "doc.imageGone.named": ["{name} — image unavailable", "{name} — изображение недоступно"],
+  "doc.imageGone.hint": [
+    "The file is no longer stored. It was most likely deleted with the task or page it was first added to — paste it again to bring it back.",
+    "Файл больше не хранится. Скорее всего, он удалён вместе с задачей или страницей, куда его добавили изначально, — вставьте его заново.",
+  ],
 
   "doc.save.saving": ["Saving", "Сохранение"],
   "doc.save.saved": ["Saved", "Сохранено"],

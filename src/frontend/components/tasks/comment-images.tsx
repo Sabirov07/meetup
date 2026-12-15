@@ -13,6 +13,7 @@ import {
 import { MAX_COMMENT_IMAGES, type CommentImage } from "@/shared/domain/comment-images";
 import { useT } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
+import { ImageGone, useImageGone } from "@/frontend/components/ui/image-gone";
 import { ImageLightbox } from "@/frontend/components/ui/image-lightbox";
 
 /**
@@ -151,7 +152,6 @@ export function DraftImages({ draft }: { draft: CommentImageDraft }) {
 
 /** The images on a posted message. Each opens full size. */
 export function CommentImages({ images }: { images: CommentImage[] }) {
-  const t = useT();
   const [zoomed, setZoomed] = useState<{ src: string; alt: string } | null>(null);
   if (images.length === 0) return null;
 
@@ -163,27 +163,52 @@ export function CommentImages({ images }: { images: CommentImage[] }) {
     <>
       <div className="mt-1.5 flex flex-wrap gap-1.5">
         {images.map((image) => (
-          <button
+          <PostedImage
             key={image.url}
-            type="button"
-            aria-label={t("discussion.image.open", { name: image.alt || t("doc.image") })}
-            onClick={() => setZoomed({ src: image.url, alt: image.alt })}
-            className="block max-w-full overflow-hidden rounded-md border border-line bg-canvas transition-colors hover:border-accent"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element -- see DraftImages. */}
-            <img
-              src={image.url}
-              alt={image.alt}
-              loading="lazy"
-              className={cn(
-                single ? "max-h-56 max-w-full object-contain" : "h-24 w-36 object-cover object-top",
-              )}
-            />
-          </button>
+            image={image}
+            single={single}
+            onOpen={() => setZoomed({ src: image.url, alt: image.alt })}
+          />
         ))}
       </div>
 
       <ImageLightbox image={zoomed} onClose={() => setZoomed(null)} />
     </>
+  );
+}
+
+/** One thumbnail on a posted message, or a note that its file is gone. */
+function PostedImage({
+  image,
+  single,
+  onOpen,
+}: {
+  image: CommentImage;
+  single: boolean;
+  onOpen: () => void;
+}) {
+  const t = useT();
+  const { gone, imageProps } = useImageGone(image.url);
+
+  if (gone) return <ImageGone alt={image.alt} detail={single} />;
+
+  return (
+    <button
+      type="button"
+      aria-label={t("discussion.image.open", { name: image.alt || t("doc.image") })}
+      onClick={onOpen}
+      className="block max-w-full overflow-hidden rounded-md border border-line bg-canvas transition-colors hover:border-accent"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- see DraftImages. */}
+      <img
+        {...imageProps}
+        src={image.url}
+        alt={image.alt}
+        loading="lazy"
+        className={cn(
+          single ? "max-h-56 max-w-full object-contain" : "h-24 w-36 object-cover object-top",
+        )}
+      />
+    </button>
   );
 }

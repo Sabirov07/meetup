@@ -3,6 +3,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { db } from "@/backend/db";
+import { rehomeSharedAttachments } from "@/backend/attachments/rehome";
 import { daysUntil, isOverdue, sortTasks, unmetDependencies } from "@/shared/domain/priority";
 import { buildRecommendations } from "@/shared/domain/recommendations";
 import { parseFlowchartDocument } from "@/shared/domain/flowchart";
@@ -712,6 +713,8 @@ export function registerTaskTools(server: McpServer) {
       const actor = await actorFor(task.workspaceId);
       // A process is its author's and its PM reviewer's to delete.
       await assertCanEditTask(task.id, task.workspaceId, actor.id);
+      // Files another task or page still shows are handed to it, not deleted.
+      await rehomeSharedAttachments({ kind: "task", id: task.id }, task.workspaceId);
       await db.task.delete({ where: { id: task.id } });
       // No taskId on the entry: the row is gone and the foreign key would cascade it away.
       await logAll(task.workspaceId, actor.id, {}, [{ type: "TASK_DELETED", summary: `deleted “${task.title}”` }]);

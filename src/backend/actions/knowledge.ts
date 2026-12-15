@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/backend/db";
+import { rehomeSharedAttachments } from "@/backend/attachments/rehome";
 import { requireSessionForAction } from "@/backend/auth/guards";
 import {
   getKnowledgeDoc,
@@ -196,6 +197,9 @@ export async function deleteKnowledgeDoc(id: string): Promise<ActionResult<undef
     const session = await requireSessionForAction();
     const before = await assertDocInWorkspace(id, session.workspace.id);
 
+    // An image added here may since have been copied into a task or another
+    // page; those keep it. Everything else goes with the page.
+    await rehomeSharedAttachments({ kind: "knowledge", id }, session.workspace.id);
     await db.knowledgeDoc.delete({ where: { id } });
 
     // knowledgeDocId is omitted: the row is gone and the FK cascades.

@@ -16,6 +16,7 @@ import {
 import { useT } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Checkbox } from "@/frontend/components/ui/feedback";
+import { ImageGone, useImageGone } from "@/frontend/components/ui/image-gone";
 import { ImageLightbox } from "@/frontend/components/ui/image-lightbox";
 import { FlowViewer, type FlowStepMark } from "@/frontend/components/flowcharts/flow-viewer";
 
@@ -292,6 +293,9 @@ function Figure({
   onZoom: (image: { src: string; alt: string }) => void;
 }) {
   const t = useT();
+  const { gone, imageProps } = useImageGone(src);
+
+  if (gone) return <ImageGone alt={alt} detail className="flex" />;
 
   return (
     <figure className="group/figure">
@@ -302,6 +306,7 @@ function Figure({
       >
         {/* eslint-disable-next-line @next/next/no-img-element -- see DocContent. */}
         <img
+          {...imageProps}
           src={src}
           alt={alt}
           loading="lazy"
@@ -435,24 +440,41 @@ function Inline({
             );
           }
           case "image":
-            return (
-              <button
-                key={index}
-                type="button"
-                onClick={() => onZoom({ src: node.src, alt: node.alt })}
-                className="inline-block align-middle"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element -- see DocContent. */}
-                <img
-                  src={node.src}
-                  alt={node.alt}
-                  loading="lazy"
-                  className="inline max-h-24 rounded border border-line"
-                />
-              </button>
-            );
+            return <InlineImage key={index} src={node.src} alt={node.alt} onZoom={onZoom} />;
         }
       })}
     </>
+  );
+}
+
+/** An image in the middle of a line of text. */
+function InlineImage({
+  src,
+  alt,
+  onZoom,
+}: {
+  src: string;
+  alt: string;
+  onZoom: (image: { src: string; alt: string }) => void;
+}) {
+  const { gone, imageProps } = useImageGone(src);
+
+  if (gone) return <ImageGone alt={alt} />;
+
+  return (
+    <button
+      type="button"
+      onClick={() => onZoom({ src, alt })}
+      className="inline-block align-middle"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- see DocContent. */}
+      <img
+        {...imageProps}
+        src={src}
+        alt={alt}
+        loading="lazy"
+        className="inline max-h-24 rounded border border-line"
+      />
+    </button>
   );
 }

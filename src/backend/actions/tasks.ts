@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/backend/db";
+import { rehomeSharedAttachments } from "@/backend/attachments/rehome";
 import {
   assertMemberInWorkspace,
   assertSpaceInWorkspace,
@@ -636,6 +637,9 @@ export async function deleteTask(id: string): Promise<ActionResult<undefined>> {
     const process = await loadProcessTask(id, session.workspace.id);
     if (process) assertCanEdit(process, session.member.id);
 
+    // An image pasted here may since have been copied into another task or
+    // page; those keep it. Everything else goes with the task.
+    await rehomeSharedAttachments({ kind: "task", id }, session.workspace.id);
     await db.task.delete({ where: { id } });
 
     // taskId is intentionally omitted: the row is gone and the FK cascades.

@@ -3,6 +3,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { db } from "@/backend/db";
+import { rehomeSharedAttachments } from "@/backend/attachments/rehome";
 import { actorFor, appPath, json, linkFor, logAll, resolveWorkspace, workspaceArg } from "../context";
 
 const TITLE_MAX = 200;
@@ -221,6 +222,8 @@ export function registerLibraryTools(server: McpServer) {
     async ({ pageId }) => {
       const page = await findPage(pageId);
       const actor = await actorFor(page.workspaceId);
+      // Files a task or another page still shows are handed to it, not deleted.
+      await rehomeSharedAttachments({ kind: "knowledge", id: page.id }, page.workspaceId);
       await db.knowledgeDoc.delete({ where: { id: page.id } });
       await logAll(page.workspaceId, actor.id, {}, [
         { type: "KNOWLEDGE_DELETED", summary: `deleted “${page.title}” from the library` },
