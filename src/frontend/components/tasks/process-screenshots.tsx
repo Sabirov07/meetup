@@ -165,13 +165,14 @@ export function StepScreenshots({
   }
 
   if (!canEdit && shots.length === 0) {
-    return <p className="mt-2 pl-7 text-2xs text-text-faint">{t("process.shots.none")}</p>;
+    return <p className="mt-2 text-2xs text-text-faint sm:pl-7">{t("process.shots.none")}</p>;
   }
 
   return (
     <div
       className={cn(
-        "mt-2 rounded-md pl-7 transition-colors",
+        // Indented under the step's title where there is room for it.
+        "mt-2 rounded-md transition-colors sm:pl-7",
         dropping && "bg-accent-dim/50 outline-dashed outline-1 outline-accent",
       )}
       onDragOver={
@@ -220,7 +221,7 @@ export function StepScreenshots({
         {Array.from({ length: uploading }, (_, index) => (
           <div
             key={`uploading-${index}`}
-            className="flex h-16 w-24 items-center justify-center rounded-md border border-line bg-raised"
+            className="flex h-14 w-[5.5rem] sm:h-16 sm:w-24 items-center justify-center rounded-md border border-line bg-raised"
           >
             <Loader2 className="h-4 w-4 animate-spin text-text-faint" aria-label={t("common.loading")} />
           </div>
@@ -230,7 +231,7 @@ export function StepScreenshots({
           <button
             type="button"
             onClick={() => picker.current?.click()}
-            className="flex h-16 w-24 flex-col items-center justify-center gap-1 rounded-md border border-dashed border-line-strong text-2xs text-text-faint transition-colors hover:border-accent hover:text-accent-bright"
+            className="flex h-14 w-[5.5rem] sm:h-16 sm:w-24 flex-col items-center justify-center gap-1 rounded-md border border-dashed border-line-strong text-2xs text-text-faint transition-colors hover:border-accent hover:text-accent-bright"
           >
             <ImagePlus className="h-4 w-4" />
             {t(defaultKind === "MOCK" ? "process.shots.addMock" : "process.shots.add")}
@@ -292,7 +293,7 @@ function Thumbnail({
     <figure
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={cn("w-24", isDragging && "relative z-10 opacity-80")}
+      className={cn("w-[5.5rem] sm:w-24", isDragging && "relative z-10 opacity-80")}
     >
       <button
         type="button"
@@ -301,7 +302,7 @@ function Thumbnail({
         onClick={onOpen}
         aria-label={shot.caption ? `${label}: ${shot.caption}` : label}
         className={cn(
-          "relative block h-16 w-24 overflow-hidden rounded-md border bg-canvas transition-colors hover:border-accent",
+          "relative block h-14 w-[5.5rem] sm:h-16 sm:w-24 overflow-hidden rounded-md border bg-canvas transition-colors hover:border-accent",
           // A mock is drawn as a sketch of a screen: dashed, where a capture is solid.
           shot.kind === "MOCK" ? "border-dashed border-line-strong" : "border-line",
         )}

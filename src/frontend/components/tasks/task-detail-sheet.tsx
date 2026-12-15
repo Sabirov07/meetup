@@ -2,6 +2,7 @@
 
 import {
   Check,
+  ChevronRight,
   GitBranch,
   Link2,
   Pencil,
@@ -122,6 +123,9 @@ export function TaskDetailSheet() {
             // A fixed, tall frame: the discussion loads after the task opens,
             // and a modal that grew with it would jump under the pointer.
             "h-[min(92vh,60rem)] max-h-none",
+            // On a phone there is no margin worth keeping: a modal inset by
+            // a thumb's width on every side is the same page with less room.
+            "max-sm:h-dvh max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0",
             // A process carries a flow and strips of screenshots, so it gets
             // the room for four boxes side by side.
             task.process ? "max-w-[78rem]" : "max-w-[62rem]",
@@ -178,6 +182,8 @@ function TaskDetail({
     !process && task.dormantProcess && task.space
       ? (spaces.find((space) => space.id === task.space?.id) ?? null)
       : null;
+  /** Whether the properties are unfolded, where the layout folds them. */
+  const [detailsOpen, setDetailsOpen] = useState(false);
   /** The block someone asked to comment on, handed to the discussion below. */
   const [commentAbout, setCommentAbout] = useState<{ text: string; nonce: number } | null>(null);
   const { meta: statusOf, all: allStatuses } = useStatusMeta();
@@ -231,8 +237,10 @@ function TaskDetail({
 
   return (
     <>
-      {/* Header */}
-      <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 py-3">
+      {/* Header. On a phone the actions take a row of their own above the
+          title: beside it they left a long title four words a line. */}
+      <div className="flex shrink-0 flex-wrap items-start gap-x-2 gap-y-1.5 border-b border-line px-4 py-3">
+        <div className="order-2 flex min-w-0 basis-full items-start gap-2 sm:order-none sm:flex-1 sm:basis-0">
         {/* A process is finished by its last approval, not by a tick. */}
         {!process && (
           <button
@@ -318,9 +326,12 @@ function TaskDetail({
             )}
           </div>
         </div>
+        </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="order-1 flex w-full shrink-0 items-center gap-1 sm:order-none sm:w-auto">
           {process && <ProcessStagePill task={task} />}
+          {/* Pushes the buttons to the far edge when they have the row. */}
+          <span aria-hidden className="flex-1 sm:hidden" />
           <CopyLinkButton task={task} />
           <Tooltip content={t("detail.editAllFields")}>
             <Button
@@ -402,8 +413,35 @@ function TaskDetail({
         </div>
 
         <div className="order-1 shrink-0 border-b border-line lg:order-none lg:col-start-2 lg:row-start-1 lg:border-b-0 lg:border-l">
-          {/* Properties */}
-          <div className="space-y-2.5 px-4 py-3.5">
+          {/* Properties. Stacked above the work, nine rows of them are a
+              screenful to scroll past before the task says anything — so in
+              the one-column layout they fold behind a line that names the
+              three most asked-about. Beside the work, they are always open. */}
+          <button
+            type="button"
+            onClick={() => setDetailsOpen((value) => !value)}
+            aria-expanded={detailsOpen}
+            className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-hover lg:hidden"
+          >
+            <ChevronRight
+              className={cn(
+                "h-3.5 w-3.5 shrink-0 text-text-faint transition-transform",
+                detailsOpen && "rotate-90",
+              )}
+            />
+            <span className="shrink-0 text-xs font-medium text-text">{t("detail.details")}</span>
+            <span className="min-w-0 flex-1 truncate text-right text-2xs text-text-faint">
+              {[
+                task.owner?.name ?? t("common.unassigned"),
+                t(`priority.${task.priority}.label`),
+                task.dueDate ? due.text : null,
+                task.space?.name ?? null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </button>
+          <div className={cn("space-y-2.5 px-4 pb-3.5 lg:block lg:py-3.5", !detailsOpen && "hidden")}>
             {process ? (
               <>
                 {/* In place of a status: the two people who hold its gates. */}

@@ -274,6 +274,7 @@ export const tasks = {
     "“{title}” will be permanently deleted with its steps, discussion and files. This cannot be undone.",
     "«{title}» будет удалена навсегда вместе с шагами, обсуждением и файлами. Это нельзя отменить.",
   ],
+  "detail.details": ["Details", "Детали"],
   "detail.property.status": ["Status", "Статус"],
   "detail.property.assignee": ["Assignee", "Исполнитель"],
   "detail.property.alsoOn": ["Also on it", "Также участвуют"],

@@ -54,6 +54,10 @@ export const process = {
   // -- Flow
   "process.flow": ["Flow", "Схема"],
   "process.flow.viewerLabel": ["The flow of this process", "Схема этого процесса"],
+  "process.flow.boxes.one": ["{count} box", "{count} блок"],
+  "process.flow.boxes.few": ["{count} boxes", "{count} блока"],
+  "process.flow.boxes.many": ["{count} boxes", "{count} блоков"],
+  "process.flow.boxes.other": ["{count} boxes", "{count} блока"],
   "process.flow.openStep": ["Open step {number}: {label}", "Открыть шаг {number}: {label}"],
   "process.flow.hint": [
     "Click a box to jump to its step and screenshots below.",

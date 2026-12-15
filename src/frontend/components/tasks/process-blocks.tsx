@@ -5,6 +5,7 @@ import {
   ArrowUp,
   BookOpen,
   Check,
+  ChevronRight,
   ListChecks,
   MessageSquare,
   MoreHorizontal,
@@ -18,7 +19,7 @@ import {
   Workflow,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { toast } from "sonner";
 import { fetchFlowcharts } from "@/backend/actions/flowcharts";
 import { drawTaskFlow, runProcessAction } from "@/backend/actions/process";
@@ -132,6 +133,26 @@ export function ProcessBlocks({
   const [openNode, setOpenNode] = useState<string | null>(null);
   const stepElements = useRef(new Map<string, HTMLElement>());
 
+  /**
+   * The flow starts folded. A real process has a dozen boxes, and drawn in
+   * full it stands between the goal and the steps for two screens; folded, the
+   * page opens on what most visits are for. It is held here rather than in the
+   * block because a step can ask for it: "show this step in the flow" has to
+   * be able to unfold the thing it is pointing at.
+   */
+  const [flowOpen, setFlowOpen] = useState(false);
+  const flowElement = useRef<HTMLElement>(null);
+
+  function showInFlow(nodeId: string | null) {
+    setOpenNode(nodeId);
+    if (!nodeId) return;
+    setFlowOpen(true);
+    // After the paint that unfolds it, or there is nothing yet to scroll to.
+    requestAnimationFrame(() =>
+      flowElement.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+    );
+  }
+
   const registerStep = useCallback((stepId: string, element: HTMLElement | null) => {
     if (element) stepElements.current.set(stepId, element);
     else stepElements.current.delete(stepId);
@@ -158,7 +179,7 @@ export function ProcessBlocks({
 
   return (
     <div
-      className="space-y-3 px-4 py-3.5"
+      className="space-y-3 px-3 py-3.5 sm:px-4"
       // A field in here saves when it is left, so the first Escape leaves the
       // field — keeping what was typed — and only the next one closes the
       // drawer. Without the claim, Escape would unmount it mid-word.
@@ -182,6 +203,9 @@ export function ProcessBlocks({
         canEdit={role.canEdit}
         openNode={openNode}
         onOpenBox={openBox}
+        open={flowOpen}
+        onToggle={() => setFlowOpen((value) => !value)}
+        blockRef={flowElement}
         apply={apply}
         onComment={onComment}
       />
@@ -192,7 +216,7 @@ export function ProcessBlocks({
         stage={stage}
         canEdit={role.canEdit}
         openNode={openNode}
-        onOpenNode={setOpenNode}
+        onOpenNode={showInFlow}
         registerStep={registerStep}
         apply={apply}
         onComment={onComment}
@@ -225,6 +249,10 @@ function Block({
   title,
   aside,
   onComment,
+  open,
+  onToggle,
+  closedNote,
+  blockRef,
   children,
 }: {
   icon: typeof Target;
@@ -232,15 +260,55 @@ function Block({
   /** Controls that belong to the block as a whole, shown beside its heading. */
   aside?: ReactNode;
   onComment: () => void;
+  /**
+   * Given together with `onToggle`, the block folds: its heading becomes the
+   * control that opens and closes it. Left out, the block is always open.
+   */
+  open?: boolean;
+  onToggle?: () => void;
+  /** What a folded block says about what is inside it. */
+  closedNote?: string;
+  blockRef?: Ref<HTMLElement>;
   children: ReactNode;
 }) {
   const t = useT();
+  const folds = onToggle !== undefined;
+  const shown = !folds || open;
+  const heading = (
+    <>
+      <Icon className="h-3.5 w-3.5 shrink-0 text-text-faint" />
+      {title}
+    </>
+  );
+
   return (
-    <section className="group/block rounded-lg border border-line bg-surface px-3.5 py-3">
-      <div className="mb-2 flex min-h-6 items-center gap-2">
-        <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-text">
-          <Icon className="h-3.5 w-3.5 text-text-faint" />
-          {title}
+    <section
+      ref={blockRef}
+      className="group/block scroll-mt-3 rounded-lg border border-line bg-surface px-3 py-3 sm:px-3.5"
+    >
+      <div className={cn("flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1", shown && "mb-2")}>
+        <h3 className="min-w-0 text-[13px] font-semibold text-text">
+          {folds ? (
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-expanded={open}
+              className="-mx-1 flex items-center gap-1.5 rounded px-1 text-left hover:bg-hover"
+            >
+              <ChevronRight
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0 text-text-faint transition-transform",
+                  open && "rotate-90",
+                )}
+              />
+              {heading}
+              {!open && closedNote && (
+                <span className="ml-1 truncate text-2xs font-normal text-text-faint">{closedNote}</span>
+              )}
+            </button>
+          ) : (
+            <span className="flex items-center gap-1.5">{heading}</span>
+          )}
         </h3>
         <div className="ml-auto flex items-center gap-1">
           {aside}
@@ -257,7 +325,7 @@ function Block({
           </Tooltip>
         </div>
       </div>
-      {children}
+      {shown && children}
     </section>
   );
 }
@@ -331,6 +399,9 @@ function FlowBlock({
   canEdit,
   openNode,
   onOpenBox,
+  open,
+  onToggle,
+  blockRef,
   apply,
   onComment,
 }: {
@@ -339,6 +410,9 @@ function FlowBlock({
   canEdit: boolean;
   openNode: string | null;
   onOpenBox: (nodeId: string) => void;
+  open: boolean;
+  onToggle: () => void;
+  blockRef: Ref<HTMLElement>;
   apply: Apply;
   onComment: (about: string) => void;
 }) {
@@ -421,6 +495,14 @@ function FlowBlock({
       icon={Workflow}
       title={t("process.flow")}
       onComment={() => onComment(t("process.flow"))}
+      blockRef={blockRef}
+      // Only a flow that exists folds. With none, what the block shows is the
+      // invitation to draw one, and hiding that would hide the next step.
+      open={flow ? open : undefined}
+      onToggle={flow ? onToggle : undefined}
+      closedNote={
+        flow ? t("process.flow.boxes", { count: linkableNodes(flow.document).length }) : undefined
+      }
       aside={
         canEdit && flow ? (
           <>
@@ -987,15 +1069,38 @@ function ReviewBlock({
 
   const stageIndex = PROCESS_STAGES.indexOf(stage);
 
+  // On a narrow screen the row holds three stages of six. It is scrolled so
+  // the one the task is in sits in the middle — by setting the row's own
+  // offset, because `scrollIntoView` would also drag the whole task down to
+  // this block the moment it opened.
+  const stagesRow = useRef<HTMLOListElement>(null);
+  const currentStage = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    const row = stagesRow.current;
+    const chip = currentStage.current;
+    if (!row || !chip) return;
+    row.scrollLeft = chip.offsetLeft - row.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2;
+  }, [stage]);
+
   return (
     <Block icon={ShieldCheck} title={t("process.review")} onComment={() => onComment(t("process.review"))}>
       {/* Where it stands, along the whole line it travels. */}
-      <ol className="flex flex-wrap items-center gap-x-1 gap-y-1.5" aria-label={t("process.review.stages")}>
+      <ol
+        ref={stagesRow}
+        // One row that scrolls, rather than one that wraps: wrapped, the
+        // line between two stages ends up dangling at the start of a row.
+        className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        aria-label={t("process.review.stages")}
+      >
         {PROCESS_STAGES.map((s, index) => {
           const past = index < stageIndex || stage === "DONE";
           const current = index === stageIndex && stage !== "DONE";
           return (
-            <li key={s} className="flex items-center gap-1">
+            <li
+              key={s}
+              ref={index === stageIndex ? currentStage : undefined}
+              className="flex shrink-0 items-center gap-1"
+            >
               {index > 0 && <span aria-hidden className="h-px w-3 bg-line-strong" />}
               <span
                 aria-current={current ? "step" : undefined}
