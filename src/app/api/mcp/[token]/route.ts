@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { appUrl } from "@/backend/app-url";
 import { buildMcpServer } from "@/backend/mcp/server";
 
 /**
@@ -27,7 +28,9 @@ async function handle(request: Request, { params }: { params: Promise<{ token: s
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
   });
-  const server = buildMcpServer();
+  // The app's configured address, or failing that the one this request came
+  // in on — so the links the tools hand back are ones that open.
+  const server = buildMcpServer({ baseUrl: appUrl(new URL(request.url).origin) });
   await server.connect(transport);
   try {
     return await transport.handleRequest(request);

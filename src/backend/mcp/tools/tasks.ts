@@ -28,9 +28,11 @@ import {
   STALE_DAYS,
   actorArg,
   actorFor,
+  appPath,
   brief,
   findTask,
   json,
+  linkFor,
   loadTasks,
   logAll,
   people,
@@ -119,6 +121,8 @@ function describeProcess(task: TaskView) {
       stepsWithoutRealScreenshot: stepsWithoutRealScreenshot(task.subtasks).map((s) => s.title),
     },
     libraryPageId: process.knowledgeDocId,
+    ...(process.knowledgeDocId ? linkFor(appPath.page(process.knowledgeDocId), "libraryPageUrl") : {}),
+    ...(process.flow ? linkFor(appPath.flowchart(process.flow.id), "flowchartUrl") : {}),
   };
 }
 
@@ -214,6 +218,14 @@ export function registerTaskTools(server: McpServer) {
         fromMeeting: task.sourceMeeting?.title ?? null,
         document: task.description,
         process: describeProcess(task),
+        // Said in the result, because an agent reading "process: null" has
+        // no other way to learn what would make it otherwise.
+        ...(task.process
+          ? {}
+          : {
+              processNote:
+                "Not a process task: it is not filed in a process section. To make it one, use update_task with section (a process section), goal and flowchartId, then update_step with flowNodeId and actor. To draft a new one, use create_process. If those tools or fields are missing from your tool list, the list is out of date: ask the user to reconnect the Meetup connector.",
+            }),
         steps: task.subtasks.map((s, index) => ({
           id: s.id,
           number: index + 1,

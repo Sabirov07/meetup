@@ -3,7 +3,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { db } from "@/backend/db";
-import { actorFor, json, logAll, resolveWorkspace, workspaceArg } from "../context";
+import { actorFor, appPath, json, linkFor, logAll, resolveWorkspace, workspaceArg } from "../context";
 
 const TITLE_MAX = 200;
 const BODY_MAX = 200_000;
@@ -101,6 +101,7 @@ export function registerLibraryTools(server: McpServer) {
       if (!page) throw new Error(`No page ${pageId}.`);
       return json({
         ...page,
+        ...linkFor(appPath.page(page.id)),
         createdBy: page.createdBy?.user.name ?? null,
         updatedBy: page.updatedBy?.user.name ?? null,
       });
@@ -137,7 +138,7 @@ export function registerLibraryTools(server: McpServer) {
       await logAll(ws.id, actor.id, { knowledgeDocId: created.id }, [
         { type: "KNOWLEDGE_CREATED", summary: `added “${args.title}” to the library` },
       ]);
-      return json({ created: true, pageId: created.id, title: args.title });
+      return json({ created: true, pageId: created.id, ...linkFor(appPath.page(created.id)), title: args.title });
     },
   );
 
@@ -202,7 +203,12 @@ export function registerLibraryTools(server: McpServer) {
           ]);
         }
       }
-      return json({ changed: true, pageId: before.id, title: args.title ?? before.title });
+      return json({
+        changed: true,
+        pageId: before.id,
+        ...linkFor(appPath.page(before.id)),
+        title: args.title ?? before.title,
+      });
     },
   );
 

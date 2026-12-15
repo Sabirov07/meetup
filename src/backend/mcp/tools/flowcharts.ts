@@ -31,7 +31,7 @@ import {
 } from "@/shared/domain/flow-layout";
 import { afterFlowSaved, assertCanEditFlow, processTaskIdsOn } from "@/backend/process/flow";
 import { reopenForFlowChange } from "@/backend/process/gates";
-import { actorFor, json, resolveWorkspace, t, workspaceArg } from "../context";
+import { actorFor, appPath, json, linkFor, resolveWorkspace, t, workspaceArg } from "../context";
 
 const TITLE_MAX = 200;
 const DESCRIPTION_MAX = 1_000;
@@ -113,6 +113,7 @@ export function registerFlowchartTools(server: McpServer) {
       const chart = await findChart(flowchartId);
       return json({
         id: chart.id,
+        ...linkFor(appPath.flowchart(chart.id)),
         title: chart.title,
         description: chart.description,
         ...describe(parseFlowchartDocument(chart.document)),
@@ -160,7 +161,13 @@ export function registerFlowchartTools(server: McpServer) {
         },
         select: { id: true },
       });
-      return json({ created: true, flowchartId: created.id, title: args.title, ...describe(doc) });
+      return json({
+        created: true,
+        flowchartId: created.id,
+        ...linkFor(appPath.flowchart(created.id)),
+        title: args.title,
+        ...describe(doc),
+      });
     },
   );
 
@@ -241,6 +248,7 @@ export function registerFlowchartTools(server: McpServer) {
       return json({
         changed: true,
         flowchartId: chart.id,
+        ...linkFor(appPath.flowchart(chart.id)),
         title: args.title ?? chart.title,
         ...(backInFlowReview.length > 0 ? { backInFlowReview } : {}),
         ...describe(saved),

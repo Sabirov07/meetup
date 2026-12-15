@@ -1,6 +1,10 @@
 import "server-only";
 
 import { headers } from "next/headers";
+import { normaliseOrigin } from "@/shared/origin";
+
+// Re-exported: callers have always found it here.
+export { normaliseOrigin };
 
 /**
  * The app's public origin, resolved once and guaranteed to be a valid absolute
@@ -18,32 +22,6 @@ import { headers } from "next/headers";
  */
 
 const DEV_FALLBACK = "http://localhost:3100";
-
-/**
- * Returns the origin of `raw`, or null when it cannot be read as one.
- *
- * A missing scheme is assumed to be https — the only plausible intent for a
- * deployed host, and the one shape of malformed value worth repairing rather
- * than discarding.
- */
-export function normaliseOrigin(raw: string | undefined | null): string | null {
-  const value = raw?.trim();
-  if (!value) return null;
-
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
-
-  try {
-    const url = new URL(withScheme);
-    // Anything exotic (file:, javascript:) is a configuration error, not a
-    // host this app should ever redirect to.
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    // `origin` drops any path and trailing slash, which is what every caller
-    // wants as a base: the paths they join on are absolute.
-    return url.origin;
-  } catch {
-    return null;
-  }
-}
 
 let resolved: string | null | undefined;
 

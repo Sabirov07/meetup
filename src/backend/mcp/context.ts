@@ -24,6 +24,7 @@ import {
 } from "@/shared/domain/priority";
 import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtasks";
 import type { TaskView } from "@/shared/domain/types";
+import { normaliseOrigin } from "@/shared/origin";
 import { STAGE_NAME, STEP_ACTORS, stageOf } from "@/shared/domain/process";
 import {
   processFields,
@@ -40,6 +41,50 @@ export const t = (key: Parameters<typeof translate>[2], vars?: Parameters<typeof
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const STALE_DAYS = 7;
+
+// ---------------------------------------------------------------------------
+// Links
+// ---------------------------------------------------------------------------
+
+/**
+ * Where the app is, so a tool can hand back a link that opens.
+ *
+ * Without this Claude has only an id, and an id is not something a person can
+ * click: it either invents a URL from one it saw earlier — which is a guess —
+ * or tells the user to go and find the task by its title. So every result
+ * that names a task, a page, a flowchart or a meeting carries its address.
+ *
+ * `MEETUP_APP_URL` wins where it is set. The HTTP route passes the origin it
+ * was reached on as the fallback, which is by construction an address that
+ * works. The stdio server has no request to read one from, so there the
+ * variable is the only source — and without it a result says `path` instead
+ * of `url`, which is honest about being half an address.
+ */
+let appOrigin: string | null = normaliseOrigin(process.env.MEETUP_APP_URL);
+
+export function configureLinks(fallback?: string | null): void {
+  appOrigin = normaliseOrigin(process.env.MEETUP_APP_URL) ?? normaliseOrigin(fallback);
+}
+
+/** The app's own routes, kept in one place so no tool spells a path by hand. */
+export const appPath = {
+  /** Opens the task's drawer over the list everyone in the workspace sees. */
+  task: (id: string) => `/all-tasks?task=${encodeURIComponent(id)}`,
+  page: (id: string) => `/knowledge/${encodeURIComponent(id)}`,
+  flowchart: (id: string) => `/flowcharts/${encodeURIComponent(id)}`,
+  meeting: (id: string) => `/meetings/${encodeURIComponent(id)}`,
+  section: (id: string) => `/spaces/${encodeURIComponent(id)}`,
+};
+
+/**
+ * A link to spread into a result: `{ url }` when the app's address is known,
+ * `{ path }` when only the route is. `key` names it when a result carries
+ * more than one, e.g. `flowchartUrl`.
+ */
+export function linkFor(path: string, key = "url"): Record<string, string> {
+  if (appOrigin) return { [key]: `${appOrigin}${path}` };
+  return { [key === "url" ? "path" : key.replace(/Url$/, "Path")]: path };
+}
 
 // ---------------------------------------------------------------------------
 // Reads
@@ -248,6 +293,7 @@ export function brief(task: TaskView, now: Date, statuses: Map<string, string>) 
   return {
     id: task.id,
     title: task.title,
+    ...linkFor(appPath.task(task.id)),
     status: statuses.get(task.status) ?? task.status,
     priority: task.priority,
     owner: task.owner?.name ?? null,

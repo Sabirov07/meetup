@@ -13,7 +13,16 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { db } from "@/backend/db";
 import { MEETING_STATUSES } from "@/shared/domain/types";
-import { actorFor, json, logAll, resolveMember, resolveWorkspace, workspaceArg } from "../context";
+import {
+  actorFor,
+  appPath,
+  json,
+  linkFor,
+  logAll,
+  resolveMember,
+  resolveWorkspace,
+  workspaceArg,
+} from "../context";
 
 const TITLE_MAX = 160;
 const TRANSCRIPT_MIN = 40;
@@ -133,6 +142,7 @@ export function registerMeetingTools(server: McpServer) {
       if (!m) throw new Error(`No meeting ${meetingId}.`);
       return json({
         ...m,
+        ...linkFor(appPath.meeting(meetingId)),
         proposals: m.proposals.map((p) => ({ ...p, suggestedOwner: p.suggestedOwner?.user.name ?? null })),
       });
     },
@@ -186,7 +196,12 @@ export function registerMeetingTools(server: McpServer) {
       await logAll(ws.id, actor.id, { meetingId: meeting.id }, [
         { type: "MEETING_CREATED", summary: `scheduled “${args.title}”` },
       ]);
-      return json({ created: true, meetingId: meeting.id, status: meeting.status });
+      return json({
+        created: true,
+        meetingId: meeting.id,
+        ...linkFor(appPath.meeting(meeting.id)),
+        status: meeting.status,
+      });
     },
   );
 
@@ -255,7 +270,12 @@ export function registerMeetingTools(server: McpServer) {
         await logAll(meeting.workspaceId, actor.id, { meetingId: meeting.id }, did.map((summary) => ({ type: "MEETING_UPDATED" as const, summary })));
       }
       if (did.length === 0 && args.transcript === undefined) return json({ changed: false, message: "Nothing to change." });
-      return json({ changed: true, meetingId: meeting.id, transcriptSaved: args.transcript !== undefined });
+      return json({
+        changed: true,
+        meetingId: meeting.id,
+        ...linkFor(appPath.meeting(meeting.id)),
+        transcriptSaved: args.transcript !== undefined,
+      });
     },
   );
 

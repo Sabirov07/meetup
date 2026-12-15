@@ -57,6 +57,16 @@ proposals (those exist to be reviewed by a person first).
   and the server is read-only.
 - `MEETUP_WORKSPACE` — default workspace name or id, so you need not name it
   in every question.
+- `MEETUP_APP_URL` — where the app is opened, e.g. `https://meetup24.vercel.app`.
+  Every result that names a task, page, flowchart or meeting carries a `url`
+  built from it, so Claude hands you a link that opens instead of guessing
+  one. The deployed connector knows its own address and needs no setting;
+  over stdio, without this variable a result carries a `path` instead.
+
+After the tools change — a deploy that adds one — reconnect the connector or
+start a new session. A client keeps the tool list it read when it connected,
+so an agent still holding the old list cannot use a new tool, however the
+question is phrased.
 
 ## Connect it
 
@@ -64,7 +74,7 @@ proposals (those exist to be reviewed by a person first).
 approve it on first launch. To allow writes, register it yourself instead:
 
 ```bash
-claude mcp add meetup -s user -e MEETUP_MEMBER_EMAIL=you@example.com -- npx --prefix /path/to/MEETUP tsx /path/to/MEETUP/mcp/server.mts
+claude mcp add meetup -s user -e MEETUP_MEMBER_EMAIL=you@example.com -e MEETUP_APP_URL=https://meetup24.vercel.app -- npx --prefix /path/to/MEETUP tsx /path/to/MEETUP/mcp/server.mts
 ```
 
 **Claude Desktop** — add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
