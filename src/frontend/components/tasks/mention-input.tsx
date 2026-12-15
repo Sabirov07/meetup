@@ -1,7 +1,8 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
+import { ImagePlus, Sparkles } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { IMAGE_ACCEPT_ATTRIBUTE } from "@/shared/doc/attachments";
 import {
   activeMentionQuery,
   applyMention,
@@ -12,6 +13,7 @@ import { useT } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Avatar } from "@/frontend/components/ui/avatar";
 import { Textarea } from "@/frontend/components/ui/field";
+import { DraftImages, type CommentImageDraft } from "./comment-images";
 
 /**
  * The discussion composer: a textarea that completes `@`.
@@ -26,6 +28,11 @@ import { Textarea } from "@/frontend/components/ui/field";
  * The assistant is always the first candidate when it matches. Someone who
  * types `@a` is far more often reaching for the thing that answers than for
  * Alex, and the ordering is what makes `@ai` a two-keystroke habit.
+ *
+ * Given `images`, the box also takes pictures: pasted from the clipboard,
+ * dropped onto it, or picked with the button beside `@`. They sit under the
+ * text as thumbnails rather than in it as Markdown, because nobody writing a
+ * quick message wants to read a file reference in the middle of their sentence.
  */
 
 type Candidate =
@@ -41,6 +48,7 @@ export function MentionInput({
   onSubmit,
   className,
   autoFocus,
+  images,
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -51,9 +59,14 @@ export function MentionInput({
   onSubmit?: () => void;
   className?: string;
   autoFocus?: boolean;
+  /** The draft's images. Without it the box takes text only. */
+  images?: CommentImageDraft;
 }) {
   const t = useT();
   const ref = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  /** A file is being dragged over the box. */
+  const [dropping, setDropping] = useState(false);
 
   const [active, setActive] = useState<{ at: number; query: string } | null>(null);
   const [highlighted, setHighlighted] = useState(0);
@@ -135,7 +148,30 @@ export function MentionInput({
   }
 
   return (
-    <div className={cn("relative", className)}>
+    <div
+      className={cn("relative", className)}
+      onDragOver={
+        images
+          ? (event) => {
+              if (!event.dataTransfer.types.includes("Files")) return;
+              event.preventDefault();
+              setDropping(true);
+            }
+          : undefined
+      }
+      onDragLeave={images ? () => setDropping(false) : undefined}
+      onDrop={
+        images
+          ? (event) => {
+              if (!event.dataTransfer.types.includes("Files")) return;
+              // Always taken: a file the browser is left to handle replaces the page.
+              event.preventDefault();
+              setDropping(false);
+              void images.add([...event.dataTransfer.files]);
+            }
+          : undefined
+      }
+    >
       {open && (
         <div
           role="listbox"
@@ -202,8 +238,28 @@ export function MentionInput({
         }}
         onBlur={() => setActive(null)}
         onKeyDown={onKeyDown}
-        className="min-h-[60px] text-xs"
+        onPaste={
+          images
+            ? (event) => {
+                // A screenshot on the clipboard arrives as a file. Anything
+                // that is not a picture stays an ordinary paste.
+                const files = [...event.clipboardData.files].filter((file) =>
+                  file.type.startsWith("image/"),
+                );
+                if (files.length === 0) return;
+                event.preventDefault();
+                void images.add(files);
+              }
+            : undefined
+        }
+        aria-description={dropping ? t("discussion.image.drop") : undefined}
+        className={cn(
+          "min-h-[60px] text-xs",
+          dropping && "border-accent outline-dashed outline-1 outline-accent",
+        )}
       />
+
+      {images && <DraftImages draft={images} />}
 
       <div className="mt-1.5 flex items-center gap-1">
         <ComposerChip label={t("discussion.mention")} onClick={() => appendHandle("")}>
@@ -213,6 +269,29 @@ export function MentionInput({
           <Sparkles className="h-3 w-3" />
           {t("discussion.askAi")}
         </ComposerChip>
+        {images && (
+          <>
+            <ComposerChip
+              label={t("discussion.image.attach")}
+              onClick={() => picker.current?.click()}
+            >
+              <ImagePlus className="h-3 w-3" />
+            </ComposerChip>
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              accept={IMAGE_ACCEPT_ATTRIBUTE}
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])];
+                // Cleared so picking the same file twice still fires a change.
+                event.target.value = "";
+                if (files.length > 0) void images.add(files);
+              }}
+            />
+          </>
+        )}
       </div>
     </div>
   );
@@ -231,9 +310,10 @@ function ComposerChip({
     <button
       type="button"
       aria-label={label}
+      title={label}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onClick}
-      className="inline-flex items-center gap-1 rounded-[4px] border border-line px-1.5 py-0.5 text-2xs text-text-muted transition-colors hover:border-line-strong hover:text-text"
+      className="inline-flex min-h-[22px] items-center gap-1 rounded-[4px] border border-line px-1.5 py-0.5 text-2xs text-text-muted transition-colors hover:border-line-strong hover:text-text"
     >
       {children}
     </button>

@@ -24,6 +24,24 @@ export const discussion = {
   "discussion.shortcut": ["⌘↵ to send", "⌘↵ — отправить"],
   "discussion.mention": ["Mention someone", "Позвать коллегу"],
   "discussion.askAi": ["Ask the assistant", "Спросить ассистента"],
+  "discussion.image.attach": [
+    "Attach an image — or paste one from the clipboard",
+    "Прикрепить изображение — или вставить из буфера обмена",
+  ],
+  "discussion.image.remove": ["Remove the image", "Убрать изображение"],
+  "discussion.image.uploading": ["Uploading the image…", "Загружаем изображение…"],
+  "discussion.image.open": ["Open {name} full size", "Открыть {name} во весь размер"],
+  "discussion.image.rejected": ["That image was not added", "Изображение не добавлено"],
+  "discussion.image.wrongType": [
+    "{name} cannot be attached to a message. PNG, JPEG, GIF, WebP and AVIF images work.",
+    "{name} нельзя прикрепить к сообщению. Подойдут изображения PNG, JPEG, GIF, WebP и AVIF.",
+  ],
+  "discussion.image.full": [
+    "A message holds up to {max} images",
+    "В одном сообщении — не больше {max} изображений",
+  ],
+  "discussion.image.failed": ["Could not add that image", "Не удалось добавить изображение"],
+  "discussion.image.drop": ["Drop the image to attach it", "Отпустите, чтобы прикрепить изображение"],
   "discussion.loadFailed": [
     "Could not load the discussion",
     "Не удалось загрузить обсуждение",

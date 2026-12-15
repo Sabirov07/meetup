@@ -13,6 +13,11 @@ import { getComment, getTask, listComments, type CommentView } from "@/backend/d
 import { isAiConfigured } from "@/backend/ai/client";
 import { adviseOnTask } from "@/backend/ai/advise";
 import type { ExtractedAdvice } from "@/backend/ai/schema";
+import {
+  MAX_COMMENT_IMAGES,
+  MAX_COMMENT_TEXT,
+  splitCommentImages,
+} from "@/shared/domain/comment-images";
 import { mentionsIn } from "@/shared/domain/mentions";
 import { hasAdvice, type Advice } from "@/shared/domain/sketch";
 import {
@@ -731,6 +736,23 @@ export type PostedComment = {
   awaitingAiFor: string | null;
 };
 
+/**
+ * Why a message cannot be posted as written, or null when it can.
+ *
+ * A message is its words and its images, and each has its own limit: a
+ * screenshot with nothing typed under it is a message, and the references that
+ * carry the images do not eat into the room for words.
+ */
+async function commentRefusal(body: string): Promise<string | null> {
+  const { text, images } = splitCommentImages(body);
+  if (text.length === 0 && images.length === 0) return message("errors.task.emptyNote");
+  if (text.length > MAX_COMMENT_TEXT) return message("errors.task.noteTooLong");
+  if (images.length > MAX_COMMENT_IMAGES) {
+    return message("errors.comment.tooManyImages", { max: MAX_COMMENT_IMAGES });
+  }
+  return null;
+}
+
 export async function addComment(input: {
   taskId: string;
   body: string;
@@ -738,15 +760,19 @@ export async function addComment(input: {
   return guarded(async () => {
     const session = await requireSessionForAction();
     const body = input.body.trim();
-    if (body.length === 0) return fail(await message("errors.task.emptyNote"));
-    if (body.length > 4000) return fail(await message("errors.task.noteTooLong"));
+    const refusal = await commentRefusal(body);
+    if (refusal) return fail(refusal);
 
     const task = await assertTaskInWorkspace(input.taskId, session.workspace.id);
 
     // Resolved against the roster here rather than trusted from the client:
     // what the message says is what decides who was called in, so a payload
-    // claiming a mention nobody typed cannot pull someone into a thread.
-    const { memberIds, mentionsAi } = mentionsIn(body, session.workspace.members);
+    // claiming a mention nobody typed cannot pull someone into a thread. Only
+    // the words are read — an image's file name is not somebody being called.
+    const { memberIds, mentionsAi } = mentionsIn(
+      splitCommentImages(body).text,
+      session.workspace.members,
+    );
 
     const created = await db.taskComment.create({
       data: {
@@ -813,8 +839,8 @@ export async function updateComment(input: {
   return guarded(async () => {
     const session = await requireSessionForAction();
     const body = input.body.trim();
-    if (body.length === 0) return fail(await message("errors.task.emptyNote"));
-    if (body.length > 4000) return fail(await message("errors.task.noteTooLong"));
+    const refusal = await commentRefusal(body);
+    if (refusal) return fail(refusal);
 
     await assertTaskInWorkspace(input.taskId, session.workspace.id);
     const existing = await assertCommentEditable(input.commentId, input.taskId, session);
@@ -823,7 +849,10 @@ export async function updateComment(input: {
     // Mentions follow the text: someone removed from the message is no longer
     // called in, and someone newly named is. Editing never re-asks the
     // assistant, though — an answer that already exists stays attached.
-    const { memberIds, mentionsAi } = mentionsIn(body, session.workspace.members);
+    const { memberIds, mentionsAi } = mentionsIn(
+      splitCommentImages(body).text,
+      session.workspace.members,
+    );
 
     await db.taskComment.update({
       where: { id: input.commentId },

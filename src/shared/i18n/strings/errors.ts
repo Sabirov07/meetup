@@ -93,6 +93,10 @@ export const errors = {
     "Only the author or an administrator can change that message.",
     "Изменить сообщение может только его автор или администратор.",
   ],
+  "errors.comment.tooManyImages": [
+    "A message holds up to {max} images.",
+    "В одном сообщении — не больше {max} изображений.",
+  ],
   "errors.comment.aiNotEditable": [
     "The assistant's answers cannot be edited.",
     "Ответы ассистента нельзя редактировать.",

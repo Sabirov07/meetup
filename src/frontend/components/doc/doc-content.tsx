@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, Download, Maximize2, Paperclip } from "lucide-react";
+import { Check, Copy, Maximize2, Paperclip } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { isAttachmentHref } from "@/shared/doc/attachments";
@@ -16,7 +16,7 @@ import {
 import { useT } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Checkbox } from "@/frontend/components/ui/feedback";
-import { Dialog, DialogContent } from "@/frontend/components/ui/dialog";
+import { ImageLightbox } from "@/frontend/components/ui/image-lightbox";
 import { FlowViewer, type FlowStepMark } from "@/frontend/components/flowcharts/flow-viewer";
 
 /**
@@ -67,7 +67,6 @@ export function DocContent({
   onToggleCheckbox?: (line: number) => void;
   className?: string;
 }) {
-  const t = useT();
   const blocks = parseDoc(markdown);
   const [zoomed, setZoomed] = useState<{ src: string; alt: string } | null>(null);
 
@@ -95,33 +94,7 @@ export function DocContent({
         ))}
       </div>
 
-      <Dialog open={Boolean(zoomed)} onOpenChange={(open) => !open && setZoomed(null)}>
-        {zoomed && (
-          <DialogContent className="max-h-[92vh] max-w-[min(72rem,calc(100%-3rem))] bg-canvas p-0">
-            {/* eslint-disable-next-line @next/next/no-img-element -- the bytes
-                come from an authenticated route, which the image optimiser
-                cannot fetch on the user's behalf. */}
-            <img
-              src={zoomed.src}
-              alt={zoomed.alt}
-              className="max-h-[88vh] w-full object-contain"
-            />
-            <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2">
-              <span className="truncate text-2xs text-text-muted">
-                {zoomed.alt || t("doc.image")}
-              </span>
-              <a
-                href={zoomed.src}
-                download
-                className="flex shrink-0 items-center gap-1.5 text-2xs text-accent-bright hover:underline"
-              >
-                <Download className="h-3 w-3" />
-                {t("doc.download")}
-              </a>
-            </div>
-          </DialogContent>
-        )}
-      </Dialog>
+      <ImageLightbox image={zoomed} onClose={() => setZoomed(null)} />
     </>
   );
 }

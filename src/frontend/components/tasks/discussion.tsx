@@ -22,6 +22,7 @@ import {
   updateComment,
 } from "@/backend/actions/tasks";
 import type { CommentView } from "@/backend/data/tasks";
+import { joinCommentImages, splitCommentImages } from "@/shared/domain/comment-images";
 import { splitMentions } from "@/shared/domain/mentions";
 import { hasAdvice, hasSketch, type Advice, type Effort } from "@/shared/domain/sketch";
 import type { MemberSummary, TaskView } from "@/shared/domain/types";
@@ -41,6 +42,7 @@ import {
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/frontend/components/ui/menu";
 import { RelativeTime } from "@/frontend/components/ui/relative-time";
 import { DocContent } from "@/frontend/components/doc/doc-content";
+import { CommentImages, useCommentImages } from "./comment-images";
 import { SketchView } from "./discussion-sketch";
 import { MentionInput } from "./mention-input";
 import { useTasks } from "./task-store";
@@ -90,6 +92,7 @@ export function Discussion({
    */
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const draftImages = useCommentImages(task.id);
   const [posting, startPosting] = useTransition();
   /** The message the assistant is currently answering. */
   const [answering, setAnswering] = useState<string | null>(null);
@@ -172,9 +175,14 @@ export function Discussion({
       .finally(() => setAnswering(null));
   }
 
+  // What would be stored: the words, then a reference per image. A picture
+  // alone is a message; one still uploading is not ready to be part of one.
+  const draftBody = joinCommentImages(draft, draftImages.images);
+  const canSend = draftBody.length > 0 && !draftImages.uploading;
+
   function send() {
-    const body = draft.trim();
-    if (!body) return;
+    const body = draftBody;
+    if (!canSend) return;
     startPosting(async () => {
       const result = await addComment({ taskId: task.id, body });
       if (!result.ok) {
@@ -183,6 +191,7 @@ export function Discussion({
       }
       sync(result.data.comments);
       setDraft("");
+      draftImages.reset();
       // The thread grew; keep the newest message in view.
       requestAnimationFrame(() =>
         endRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
@@ -275,6 +284,7 @@ export function Discussion({
             <Fragment key={comment.id}>
               <Message
                 comment={comment}
+                taskId={task.id}
                 members={members}
                 mine={ownerOf(comment) === currentMemberId}
                 editing={editingId === comment.id}
@@ -300,13 +310,14 @@ export function Discussion({
               disabled={posting}
               placeholder={t("discussion.placeholder")}
               onSubmit={send}
+              images={draftImages}
             />
             <div className="mt-1.5 flex items-center justify-between">
               <span className="text-2xs text-text-faint">{t("discussion.shortcut")}</span>
               <Button
                 size="sm"
                 variant="secondary"
-                disabled={!draft.trim()}
+                disabled={!canSend}
                 loading={posting}
                 onClick={send}
               >
@@ -347,6 +358,7 @@ export function Discussion({
 
 function Message({
   comment,
+  taskId,
   members,
   mine,
   editing,
@@ -356,6 +368,7 @@ function Message({
   onDelete,
 }: {
   comment: CommentView;
+  taskId: string;
   members: MemberSummary[];
   /** Whether the viewer may change or remove this message. */
   mine: boolean;
@@ -367,6 +380,8 @@ function Message({
 }) {
   const { t } = useI18n();
   const isAi = comment.kind === "AI_ANSWER";
+  // A person's message is its words and the images attached under them.
+  const parts = splitCommentImages(comment.body);
 
   return (
     <article
@@ -436,7 +451,8 @@ function Message({
           )}
         </p>
 
-        {/* The assistant writes Markdown; a person writes text with mentions. */}
+        {/* The assistant writes Markdown; a person writes text with mentions,
+            and may attach images under it. */}
         {isAi ? (
           <div className="mt-1">
             <DocContent markdown={comment.body} className="text-[13px]" />
@@ -444,14 +460,20 @@ function Message({
         ) : editing ? (
           <EditForm
             initial={comment.body}
+            taskId={taskId}
             members={members}
             onCancel={onCancelEdit}
             onSave={onSave}
           />
         ) : (
-          <p className="mt-0.5 whitespace-pre-wrap text-2xs leading-5 text-text-secondary">
-            <MentionText body={comment.body} members={members} />
-          </p>
+          <>
+            {parts.text && (
+              <p className="mt-0.5 whitespace-pre-wrap text-2xs leading-5 text-text-secondary">
+                <MentionText body={parts.text} members={members} />
+              </p>
+            )}
+            <CommentImages images={parts.images} />
+          </>
         )}
 
         {isAi && hasAdvice(comment.advice) && (
@@ -476,27 +498,40 @@ function Message({
   );
 }
 
-/** Rewrites a message in place, with the same mention picker as the composer. */
+/**
+ * Rewrites a message in place, with the same mention picker as the composer.
+ * Its images can be taken off, and more can be pasted in.
+ */
 function EditForm({
   initial,
+  taskId,
   members,
   onCancel,
   onSave,
 }: {
   initial: string;
+  taskId: string;
   members: MemberSummary[];
   onCancel: () => void;
   onSave: (body: string) => Promise<boolean>;
 }) {
   const { t } = useI18n();
-  const [draft, setDraft] = useState(initial);
+  // Read once: the form edits the message as it was when it was opened.
+  const [before] = useState(() => splitCommentImages(initial));
+  const [draft, setDraft] = useState(before.text);
+  const images = useCommentImages(taskId, before.images);
   const [saving, startSaving] = useTransition();
-  const changed = draft.trim() !== initial.trim() && draft.trim().length > 0;
+
+  const body = joinCommentImages(draft, images.images);
+  const changed =
+    body.length > 0 &&
+    !images.uploading &&
+    body !== joinCommentImages(before.text, before.images);
 
   function save() {
     if (!changed || saving) return;
     startSaving(async () => {
-      await onSave(draft.trim());
+      await onSave(body);
     });
   }
 
@@ -517,6 +552,7 @@ function EditForm({
         disabled={saving}
         onSubmit={save}
         autoFocus
+        images={images}
       />
       <div className="mt-1.5 flex items-center justify-between gap-2">
         <span className="text-2xs text-text-faint">{t("discussion.editHint")}</span>
