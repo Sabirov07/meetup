@@ -637,7 +637,12 @@ export function registerTaskTools(server: McpServer) {
         (!process.isProcess && (Boolean(args.goal?.trim()) || (flowSwapped && data.flowchartId !== null))
           ? true
           : undefined);
-      if (wantsProcess !== undefined && wantsProcess !== process.ownSwitch) {
+      // A process stays one wherever it is filed: one that was a process only
+      // because of its section takes the switch with it as it leaves.
+      const leaving = sectionAfter !== undefined && (sectionAfter?.id ?? null) !== before.spaceId;
+      if (wantsProcess === undefined && leaving && process.isProcess && !process.ownSwitch) {
+        data.isProcess = true;
+      } else if (wantsProcess !== undefined && wantsProcess !== process.ownSwitch) {
         data.isProcess = wantsProcess;
         entries.push({
           type: "TASK_UPDATED",

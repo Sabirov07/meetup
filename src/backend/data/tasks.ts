@@ -15,6 +15,7 @@ import {
   type SubtaskRow,
   type TaskSpaceRow,
 } from "@/backend/process/shape";
+import { ordinaryStatus } from "@/shared/domain/process";
 
 /**
  * Reads for the task surfaces.
@@ -119,7 +120,7 @@ export function toTaskView(row: TaskRow): TaskView {
       .map((a) => toMemberSummary(a.member))
       .filter((m) => m.id !== row.owner?.id),
     creator: row.creator ? toMemberSummary(row.creator) : null,
-    status: row.status,
+    status: ordinaryStatus(row.status),
     priority: row.priority,
     category: row.category,
     labels: row.labels,

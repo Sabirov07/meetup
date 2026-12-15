@@ -33,6 +33,20 @@ export function isRetiredProcessStatus(key: string): boolean {
   return key.startsWith(RETIRED_PROCESS_STATUS_PREFIX);
 }
 
+/**
+ * The ordinary status a retired one stands for, so a task is never shown in a
+ * status the workspace no longer has.
+ *
+ * A row can still be written with one after the migration: by a browser tab
+ * left open on the deployment before it, or a connector process started
+ * before it. Reading it through this keeps such a task on the board, in the
+ * same place the migration would have put it.
+ */
+export function ordinaryStatus(key: string): string {
+  if (!isRetiredProcessStatus(key)) return key;
+  return key === "PROCESS_DRAFT" || key === "PROCESS_FLOW_REVIEW" ? "TODO" : "IN_PROGRESS";
+}
+
 // ---------------------------------------------------------------------------
 // Steps
 // ---------------------------------------------------------------------------

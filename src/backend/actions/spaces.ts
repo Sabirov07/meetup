@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { db, isUniqueViolationOn } from "@/backend/db";
 import { requireSessionForAction } from "@/backend/auth/guards";
-import { applyProcessFlag } from "@/backend/process/sections";
+import { applyProcessFlag, keepProcessesOf } from "@/backend/process/sections";
 import { getSpace, listSpaces } from "@/backend/data/spaces";
 import { message } from "@/backend/i18n/message";
 import { ACCENT_TOKENS, type SpaceSummary } from "@/shared/domain/types";
@@ -217,6 +217,8 @@ export async function deleteSpace(id: string): Promise<ActionResult<{ freedTasks
       where: { workspaceId: session.workspace.id, spaceId: id },
     });
 
+    // Its tasks return to "No section" as what they were: processes.
+    await keepProcessesOf(id, session.workspace.id, "all");
     await db.space.delete({ where: { id } });
 
     await logActivity({

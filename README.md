@@ -234,7 +234,9 @@ is duplicated to get them:
 
 A section can also be marked a **process section** in its settings: that is a
 shortcut that makes every task filed there a process without switching each
-one on.
+one on. It is never the only thing holding a process together: a task moved
+out of such a section — or left behind when the section is deleted or its
+switch turned off — keeps its goal, flow, screenshots and review.
 
 A process **uses the statuses the workspace already has**. Review sits beside
 the status instead of in it — three sign-offs, given in order, each by one

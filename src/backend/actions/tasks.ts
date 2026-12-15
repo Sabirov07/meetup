@@ -349,6 +349,13 @@ export async function updateTask(raw: TaskUpdateInput): Promise<ActionResult<Tas
     if (flowSwapped) data.flowchartId = changes.flowchartId;
     const switched = changes.isProcess !== undefined && changes.isProcess !== process.ownSwitch;
     if (switched) data.isProcess = changes.isProcess;
+    // A process stays one wherever it is filed. If it was one only because of
+    // its section, it takes the switch with it as it leaves — otherwise moving
+    // a task would hide its goal, its flow and every screenshot on it.
+    const moved = changes.spaceId !== undefined && changes.spaceId !== before.spaceId;
+    if (moved && process.isProcess && !process.ownSwitch && changes.isProcess === undefined) {
+      data.isProcess = true;
+    }
     const statusDefs =
       changes.status !== undefined
         ? await assertStatusInWorkspace(changes.status, session.workspace.id)

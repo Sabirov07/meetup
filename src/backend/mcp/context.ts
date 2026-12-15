@@ -25,7 +25,7 @@ import {
 import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtasks";
 import type { TaskView } from "@/shared/domain/types";
 import { normaliseOrigin } from "@/shared/origin";
-import { STEP_ACTORS } from "@/shared/domain/process";
+import { STEP_ACTORS, ordinaryStatus } from "@/shared/domain/process";
 import {
   processFields,
   subtaskSelect,
@@ -157,6 +157,7 @@ export async function loadTasks(workspaceId: string, where: Record<string, unkno
   });
   return rows.map((row) => ({
     ...row,
+    status: ordinaryStatus(row.status),
     space: toSpaceRef(row.space),
     process: toProcessView(row, row.space, member),
     owner: row.owner ? member(row.owner) : null,

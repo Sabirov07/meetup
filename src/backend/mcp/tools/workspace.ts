@@ -11,7 +11,7 @@ import {
   STATUS_TONES,
 } from "@/shared/domain/statuses";
 import { ACCENT_TOKENS } from "@/shared/domain/types";
-import { applyProcessFlag } from "@/backend/process/sections";
+import { applyProcessFlag, keepProcessesOf } from "@/backend/process/sections";
 import {
   actorFor,
   json,
@@ -164,6 +164,8 @@ export function registerWorkspaceTools(server: McpServer) {
 
       if (args.action === "delete") {
         const freedTasks = await db.task.count({ where: { workspaceId: ws.id, spaceId: before.id } });
+        // Its tasks return to "No section" as what they were: processes.
+        await keepProcessesOf(before.id, ws.id, "all");
         await db.space.delete({ where: { id: before.id } });
         await logAll(ws.id, actor.id, {}, [
           { type: "SPACE_DELETED", summary: `deleted the “${before.name}” section`, metadata: { space: before.name } },
