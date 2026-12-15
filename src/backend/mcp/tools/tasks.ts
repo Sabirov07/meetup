@@ -13,16 +13,16 @@ import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtas
 import { TASK_CATEGORIES, TASK_PRIORITIES, type TaskView } from "@/shared/domain/types";
 import {
   GOAL_MAX,
-  STAGE_NAME,
-  STAGE_STATUS,
-  actionFitsStage,
-  flowReviewGaps,
-  isProcessStatus,
+  SIGN_OFF_HOLDER,
+  SIGN_OFF_NAME,
+  isRetiredProcessStatus,
   linkableNodes,
-  stageOf,
+  nextSignOff,
+  reviewStateOf,
+  signOffGaps,
   stepsWithoutRealScreenshot,
 } from "@/shared/domain/process";
-import { ProcessError, assertCanEdit, assertCanEditTask, loadProcessTask } from "@/backend/process/access";
+import { assertCanEdit, assertCanEditTask, loadProcessTask } from "@/backend/process/access";
 import { afterFlowSwapped } from "@/backend/process/flow";
 import { deleteStepScreenshots } from "@/backend/process/screenshots";
 import {
@@ -81,21 +81,35 @@ function assertBoxesExist(
 function describeProcess(task: TaskView) {
   const process = task.process;
   if (!process) return null;
-  const stage = stageOf(task.status) ?? "DRAFT";
   const when = (approval: { by: { name: string } | null; at: string } | null) =>
     approval ? { by: approval.by?.name ?? null, at: approval.at.slice(0, 16) } : null;
   const label = new Map((process.flow?.document.nodes ?? []).map((node) => [node.id, node.label]));
 
+  const review = reviewStateOf(process, task.subtasks);
+  const next = nextSignOff(review);
+  const gaps = next ? signOffGaps(next, review) : [];
+  const holder = next ? (SIGN_OFF_HOLDER[next] === "pm" ? process.pmReviewer : process.ceo) : null;
+
   return {
-    stage: STAGE_NAME[stage],
+    // Why it is one: its own switch, or the section it is filed in.
+    because: process.bySection ? "its section is a process section" : "switched on for this task",
     goal: process.goal,
-    author: (task.owner ?? task.creator)?.name ?? null,
+    assignee: (task.owner ?? task.creator)?.name ?? null,
     pmReviewer: process.pmReviewer?.name ?? null,
     ceo: process.ceo?.name ?? null,
-    approvals: {
-      flow: when(process.flowApproval),
-      pm: when(process.pmApproval),
-      ceo: when(process.ceoApproval),
+    // Three sign-offs, in order. They sit beside the task's status and never
+    // change it.
+    review: {
+      signOffs: {
+        flow: when(process.flowApproval),
+        build: when(process.pmApproval),
+        result: when(process.ceoApproval),
+      },
+      next: next ? SIGN_OFF_NAME[next] : null,
+      // Empty means it is on the reviewer; otherwise this is what to add.
+      stillNeeds: gaps,
+      waitingOn: next && gaps.length === 0 ? (holder?.name ?? null) : null,
+      stepsWithoutRealScreenshot: stepsWithoutRealScreenshot(task.subtasks).map((s) => s.title),
     },
     flow: process.flow
       ? {
@@ -112,16 +126,6 @@ function describeProcess(task: TaskView) {
           ),
         }
       : null,
-    // What stands between this task and each review, so Claude can say what
-    // is missing before asking for one.
-    stillNeeds: {
-      beforeFlowReview: flowReviewGaps({
-        goal: process.goal,
-        hasFlow: (process.flow?.document.nodes.length ?? 0) > 0,
-        stepCount: task.subtasks.length,
-      }),
-      stepsWithoutRealScreenshot: stepsWithoutRealScreenshot(task.subtasks).map((s) => s.title),
-    },
     libraryPageId: process.knowledgeDocId,
     ...(process.knowledgeDocId ? linkFor(appPath.page(process.knowledgeDocId), "libraryPageUrl") : {}),
     ...(process.flow ? linkFor(appPath.flowchart(process.flow.id), "flowchartUrl") : {}),
@@ -188,7 +192,7 @@ export function registerTaskTools(server: McpServer) {
     "get_task",
     {
       description:
-        "Everything about one task: its document, steps, dependencies, discussion and recent history. For a process task also its goal, its flow (boxes and arrows), each step's actor, flow box and screenshots, and where it stands in review: who approved what, and what it still needs.",
+        "Everything about one task: its document, steps, dependencies, discussion and recent history. For a process task also its goal, its flow (boxes and arrows), each step's actor, flow box and screenshots, and its review: which of the three sign-offs were given and by whom, which is next, and what the task still needs before it.",
       inputSchema: { taskId: z.string() },
     },
     async ({ taskId }) => {
@@ -226,7 +230,7 @@ export function registerTaskTools(server: McpServer) {
           ? {}
           : {
               processNote:
-                "Not a process task: it is not filed in a process section. To make it one, use update_task with section (a process section), goal and flowchartId, then update_step with flowNodeId and actor. To draft a new one, use create_process. If those tools or fields are missing from your tool list, the list is out of date: ask the user to reconnect the Meetup connector.",
+                "Not a process task. To make it one where it is, use update_task with process: true (plus goal and flowchartId), then update_step with flowNodeId and actor; its section and status stay as they are. To draft a new one, use create_process. If those tools or fields are missing from your tool list, the list is out of date: ask the user to reconnect the Meetup connector.",
             }),
         steps: task.subtasks.map((s, index) => ({
           id: s.id,
@@ -358,7 +362,7 @@ export function registerTaskTools(server: McpServer) {
     "create_task",
     {
       description:
-        "Create a task, optionally with a document, owner, people on it, section, deadline and steps. Recorded in the activity feed as the configured member. Check list_workspaces for member and section names first. A task filed in a process section starts as a Draft whatever status is passed, and may carry a goal and a flowchart; to draft a whole process with its flow and linked steps in one call, use create_process.",
+        "Create a task, optionally with a document, owner, people on it, section, deadline and steps. Recorded in the activity feed as the configured member. Check list_workspaces for member and section names first. Pass process: true to make it a process task (goal, flow, steps with screenshots, review) in whatever section and status it is given; to draft a whole process with its flow and linked steps in one call, use create_process.",
       inputSchema: {
         workspace: workspaceArg,
         title: titleArg,
@@ -385,6 +389,10 @@ export function registerTaskTools(server: McpServer) {
           .string()
           .optional()
           .describe("For a process task: the flowchart drawn inside it (from create_flowchart)."),
+        process: z
+          .boolean()
+          .optional()
+          .describe("Make it a process task. Implied when goal or flowchartId is passed."),
       },
     },
     async (args) => {
@@ -397,20 +405,9 @@ export function registerTaskTools(server: McpServer) {
         : null;
       const assignees = await resolveAssignees(ws.id, args.assignees ?? [], owner?.id ?? null);
       const section = args.section ? await resolveSection(ws.id, args.section) : null;
-      const space = section
-        ? await db.space.findUnique({
-            where: { id: section.id },
-            select: { isProcess: true, pmReviewerMemberId: true },
-          })
-        : null;
-      const isProcess = space?.isProcess ?? false;
-      // A process is not given a status: it starts as a draft and moves when
-      // its reviewers open each gate.
-      const requested = args.status ? resolveStatus(await statusNames(ws.id), args.status) : "TODO";
-      if (!isProcess && isProcessStatus(requested)) {
-        throw new Error("That status is a review stage, and only a task in a process section can be in one.");
-      }
-      const status = isProcess ? STAGE_STATUS.DRAFT : requested;
+      // A goal or a flow is only shown on a process, so writing one asks for it.
+      const isProcess = args.process ?? Boolean(args.goal?.trim() || args.flowchartId);
+      const status = args.status ? resolveStatus(await statusNames(ws.id), args.status) : "TODO";
       const steps = (args.steps ?? []).map(normaliseStep);
 
       const flow = args.flowchartId
@@ -439,7 +436,7 @@ export function registerTaskTools(server: McpServer) {
           estimateMinutes: args.estimateMinutes ?? null,
           goal: args.goal?.trim() || null,
           flowchartId: flow?.id ?? null,
-          pmReviewerMemberId: isProcess ? (space?.pmReviewerMemberId ?? null) : null,
+          isProcess,
           // A person asked for it, through Claude: a commitment, not a proposal.
           confirmedByHuman: true,
           completedAt: status === "COMPLETED" ? new Date() : null,
@@ -469,7 +466,7 @@ export function registerTaskTools(server: McpServer) {
     "update_task",
     {
       description:
-        "Change any field of a task: title, document, status, priority, owner, people on it, section, labels, deadline — and, for a process task, its goal, flowchart and PM reviewer. Only the fields passed change. Recorded in the activity feed as the configured member. The status of a process task cannot be set here: it moves through its review (request_review), and approvals are given by people in the app. A process's goal, flow and reviewer are its author's and PM reviewer's to change.",
+        "Change any field of a task: title, document, status, priority, owner, people on it, section, labels, deadline — and, for a process task, its goal, flowchart and PM reviewer. Only the fields passed change. Recorded in the activity feed as the configured member. process: true makes any task a process where it is, keeping its section and status. A process's status is set like any other task's; its review is separate (three sign-offs, given by people in the app). A process's goal, flow and reviewer are its assignee's and PM reviewer's to change.",
       inputSchema: {
         taskId: z.string(),
         title: titleArg.optional(),
@@ -486,11 +483,15 @@ export function registerTaskTools(server: McpServer) {
         flowchartId: z
           .string()
           .optional()
-          .describe('The flowchart drawn inside a process task, or "none". Changing it after the flow was agreed sends the task back to flow review.'),
+          .describe('The flowchart drawn inside a process task, or "none". Changing it clears the sign-offs already given, so the flow is agreed again.'),
         pmReviewer: z
           .string()
           .optional()
-          .describe('The one PM who reviews a process task: member name, email or id; "none" for the section\'s default.'),
+          .describe('The one PM who reviews a process task: member name, email or id; "none" for the workspace\'s reviewer.'),
+        process: z
+          .boolean()
+          .optional()
+          .describe("Make the task a process (goal, flow, steps with screenshots, review), or turn that off. Nothing else about the task changes. Has no effect on a task whose section is a process section."),
       },
     },
     async (args) => {
@@ -505,21 +506,15 @@ export function registerTaskTools(server: McpServer) {
       if (!process) throw new Error(`No task ${args.taskId}.`);
       const sectionAfter =
         args.section !== undefined ? await resolveSection(before.workspaceId, args.section) : undefined;
-      const moving = sectionAfter !== undefined && (sectionAfter?.id ?? null) !== before.spaceId;
-      const spaceAfter =
-        moving && sectionAfter
-          ? await db.space.findUnique({
-              where: { id: sectionAfter.id },
-              select: { isProcess: true, pmReviewerMemberId: true },
-            })
-          : null;
-      const processAfter = moving ? (spaceAfter?.isProcess ?? false) : process.isProcess;
+      // What is reviewed is the assignee's and the PM's to change. Turning the
+      // blocks off hides it; turning them on is how a process starts, and is
+      // anyone's to do.
       const touchesContent =
-        args.goal !== undefined || args.flowchartId !== undefined || args.pmReviewer !== undefined;
-      if (process.isProcess && (touchesContent || moving)) assertCanEdit(process, actor.id);
-      if (args.status !== undefined && (process.isProcess || processAfter)) {
-        throw new ProcessError("errors.process.statusByGate");
-      }
+        args.goal !== undefined ||
+        args.flowchartId !== undefined ||
+        args.pmReviewer !== undefined ||
+        args.process === false;
+      if (process.isProcess && touchesContent) assertCanEdit(process, actor.id);
 
       if (args.title !== undefined && args.title !== before.title) {
         data.title = args.title;
@@ -532,9 +527,7 @@ export function registerTaskTools(server: McpServer) {
       if (args.status !== undefined) {
         const statuses = await statusNames(before.workspaceId);
         const key = resolveStatus(statuses, args.status);
-        if (isProcessStatus(key)) {
-          throw new Error("That status is a review stage, and only a task in a process section can be in one.");
-        }
+        if (isRetiredProcessStatus(key)) throw new Error(`No status "${args.status}".`);
         if (key !== before.status) {
           data.status = key;
           data.completedAt = key === "COMPLETED" ? new Date() : null;
@@ -637,18 +630,20 @@ export function registerTaskTools(server: McpServer) {
         }
       }
 
-      if (moving && processAfter && !process.isProcess) {
-        // Filed into a process section: it is a draft, reviewed by that
-        // section's PM unless the task already names one.
-        data.status = STAGE_STATUS.DRAFT;
-        data.completedAt = null;
-        if (!process.pmReviewerMemberId && args.pmReviewer === undefined) {
-          data.pmReviewerMemberId = spaceAfter?.pmReviewerMemberId ?? null;
-        }
-      } else if (moving && !processAfter && isProcessStatus(before.status)) {
-        // Taken out of one: a review stage means nothing on an ordinary board.
-        data.status = "TODO";
-        data.completedAt = null;
+      // Writing a goal or a flow onto an ordinary task asks for the blocks
+      // that show them, unless the call says otherwise.
+      const wantsProcess =
+        args.process ??
+        (!process.isProcess && (Boolean(args.goal?.trim()) || (flowSwapped && data.flowchartId !== null))
+          ? true
+          : undefined);
+      if (wantsProcess !== undefined && wantsProcess !== process.ownSwitch) {
+        data.isProcess = wantsProcess;
+        entries.push({
+          type: "TASK_UPDATED",
+          summary: wantsProcess ? `made “${title}” a process` : `turned the process blocks off for “${title}”`,
+          metadata: { field: "isProcess", to: wantsProcess },
+        });
       }
 
       if (args.section !== undefined) {
@@ -685,17 +680,16 @@ export function registerTaskTools(server: McpServer) {
       // A person touched it, so it is a confirmed commitment and the review has happened.
       await db.task.update({ where: { id: before.id }, data: { ...data, confirmedByHuman: true, needsReview: false } });
       await logAll(before.workspaceId, actor.id, { taskId: before.id }, entries);
-      // A different flow is a changed flow: what was agreed on the old one is
-      // agreed again.
-      const reopened =
-        flowSwapped && processAfter && process.stage && actionFitsStage("REOPEN", process.stage)
-          ? await afterFlowSwapped({ taskId: before.id, actorMemberId: actor.id })
-          : [];
+      // A different flow is a changed flow: what was signed off on the old one
+      // is signed off again.
+      const cleared = flowSwapped
+        ? await afterFlowSwapped({ taskId: before.id, actorMemberId: actor.id })
+        : [];
       return json({
         changed: true,
         as: actor.user.name,
         did: entries.map((e) => e.summary),
-        ...(reopened.length > 0 ? { backInFlowReview: true } : {}),
+        ...(cleared.length > 0 ? { signOffsCleared: true } : {}),
         task: await taskBrief(before.workspaceId, before.id),
       });
     },

@@ -1,7 +1,12 @@
 import "server-only";
 
 import { db } from "@/backend/db";
-import { STAGE_STATUS } from "@/shared/domain/process";
+import { parseFlowchartDocument } from "@/shared/domain/flowchart";
+import {
+  SIGN_OFF_HOLDER,
+  awaitingSignOff,
+  stepsWithoutRealScreenshot,
+} from "@/shared/domain/process";
 import type { MemberSummary, SessionContext } from "@/shared/domain/types";
 
 /**
@@ -32,8 +37,7 @@ export type ShellAlertId =
   | "review"
   | "unclear"
   | "transcripts"
-  | "processReview"
-  | "processChanges";
+  | "processReview";
 
 export type ShellData = {
   counts: { pendingReview: number; myOpen: number; theirOpen: number };
@@ -51,14 +55,6 @@ export async function getShellData(
     session.workspace.members.find((m) => m.id !== session.member.id) ?? null;
 
   const me = session.member.id;
-  // "Reviewed by me" follows the same rule the gates do: the task's own PM
-  // reviewer, or the section's when the task names none.
-  const iAmPm = [
-    { pmReviewerMemberId: me },
-    { pmReviewerMemberId: null, space: { pmReviewerMemberId: me } },
-  ];
-  const processTask = { id: true, spaceId: true } as const;
-
   const [
     pendingReview,
     myOpen,
@@ -67,8 +63,7 @@ export async function getShellData(
     dueToday,
     needsReview,
     awaiting,
-    awaitingMyApproval,
-    sentBackToMe,
+    processes,
   ] = await Promise.all([
       db.taskProposal.count({ where: { status: "PENDING", meeting: { workspaceId } } }),
       db.task.count({
@@ -99,38 +94,37 @@ export async function getShellData(
       db.meeting.count({
         where: { workspaceId, status: { in: ["AWAITING_TRANSCRIPT", "FAILED"] } },
       }),
-      // Processes standing at a gate this person holds. This is what "moving
-      // a task into review notifies the reviewer" means here: it is derived
-      // from where the task stands, so it cannot be missed, dismissed or left
-      // stale — it is there until the gate is opened.
+      // Processes whose review this person has a hand in: a sign-off of theirs
+      // is still to give. Few enough to read whole, which is what lets the
+      // question "is it actually ready for me?" be answered by the same rule
+      // the task page uses, instead of an approximation of it in SQL.
       db.task.findMany({
         where: {
           workspaceId,
-          space: { isProcess: true },
-          OR: [
+          ceoApprovedAt: null,
+          AND: [
+            { OR: [{ isProcess: true }, { space: { isProcess: true } }] },
             {
-              status: { in: [STAGE_STATUS.FLOW_REVIEW, STAGE_STATUS.PM_REVIEW] },
-              OR: iAmPm,
+              OR: [
+                { pmReviewerMemberId: me },
+                { pmReviewerMemberId: null, workspace: { pmReviewerMemberId: me } },
+                { workspace: { ceoMemberId: me } },
+              ],
             },
-            { status: STAGE_STATUS.CEO_REVIEW, space: { isProcess: true, ceoMemberId: me } },
           ],
         },
-        select: processTask,
-        take: 50,
-      }),
-      // And the other direction: a process of mine a reviewer has handed back
-      // to be built. The flow approval is what tells a hand-back from a draft
-      // that was never sent.
-      db.task.findMany({
-        where: {
-          workspaceId,
-          space: { isProcess: true },
-          status: STAGE_STATUS.BUILDING,
-          flowApprovedAt: { not: null },
-          OR: [{ ownerMemberId: me }, { ownerMemberId: null, creatorMemberId: me }],
+        select: {
+          id: true,
+          spaceId: true,
+          goal: true,
+          pmReviewerMemberId: true,
+          flowApprovedAt: true,
+          pmApprovedAt: true,
+          flowchart: { select: { document: true } },
+          workspace: { select: { pmReviewerMemberId: true, ceoMemberId: true } },
+          subtasks: { select: { screenshots: { select: { kind: true } } } },
         },
-        select: processTask,
-        take: 50,
+        take: 100,
       }),
     ]);
 
@@ -141,15 +135,30 @@ export async function getShellData(
   if (pendingReview > 0) alerts.push({ id: "review", count: pendingReview });
   if (needsReview > 0) alerts.push({ id: "unclear", count: needsReview });
   if (awaiting > 0) alerts.push({ id: "transcripts", count: awaiting });
-  if (awaitingMyApproval.length > 0) {
-    alerts.unshift({
-      id: "processReview",
-      count: awaitingMyApproval.length,
-      href: processHref(awaitingMyApproval),
+  // What "the reviewer is told" means here. It is derived from where the
+  // review stands, so it cannot be missed, dismissed or left stale: the task
+  // is under the bell from the moment it is ready for this person's sign-off
+  // until they give it.
+  const awaitingMe = processes.filter((task) => {
+    const pmId = task.pmReviewerMemberId ?? task.workspace.pmReviewerMemberId;
+    const ceoId = task.workspace.ceoMemberId;
+    const waiting = awaitingSignOff({
+      given: {
+        FLOW: task.flowApprovedAt !== null,
+        BUILD: task.pmApprovedAt !== null,
+        RESULT: false,
+      },
+      goal: task.goal,
+      hasFlow: task.flowchart !== null && parseFlowchartDocument(task.flowchart.document).nodes.length > 0,
+      stepCount: task.subtasks.length,
+      stepsWithoutReal: stepsWithoutRealScreenshot(task.subtasks).length,
+      hasPm: pmId !== null,
+      hasCeo: ceoId !== null,
     });
-  }
-  if (sentBackToMe.length > 0) {
-    alerts.push({ id: "processChanges", count: sentBackToMe.length, href: processHref(sentBackToMe) });
+    return waiting !== null && (SIGN_OFF_HOLDER[waiting] === "pm" ? pmId : ceoId) === me;
+  });
+  if (awaitingMe.length > 0) {
+    alerts.unshift({ id: "processReview", count: awaitingMe.length, href: processHref(awaitingMe) });
   }
 
   return {

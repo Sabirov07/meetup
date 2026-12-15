@@ -30,7 +30,7 @@ import {
   flowNodeInput as nodeArg,
 } from "@/shared/domain/flow-layout";
 import { afterFlowSaved, assertCanEditFlow, processTaskIdsOn } from "@/backend/process/flow";
-import { reopenForFlowChange } from "@/backend/process/gates";
+import { clearSignOffsForFlowChange } from "@/backend/process/gates";
 import { actorFor, appPath, json, linkFor, resolveWorkspace, t, workspaceArg } from "../context";
 
 const TITLE_MAX = 200;
@@ -175,7 +175,7 @@ export function registerFlowchartTools(server: McpServer) {
     "edit_flowchart",
     {
       description:
-        "Change a flowchart: rename it, add/relabel/move/remove boxes, add/relabel/remove arrows. Removing a box removes its arrows. New boxes are fitted in under the box they follow; pass relayout: true to tidy the whole chart. Box ids come from get_flowchart. If the chart is the flow of a process task, only that task's author or PM reviewer may change it, and changing what it says (not merely where boxes sit) sends the task back to flow review — the reply says so.",
+        "Change a flowchart: rename it, add/relabel/move/remove boxes, add/relabel/remove arrows. Removing a box removes its arrows. New boxes are fitted in under the box they follow; pass relayout: true to tidy the whole chart. Box ids come from get_flowchart. If the chart is the flow of a process task, only that task's assignee or PM reviewer may change it, and changing what it says (not merely where boxes sit) clears the sign-offs already given on that task, so its flow is agreed again — the reply says so.",
       inputSchema: {
         flowchartId: z.string(),
         title: z.string().trim().min(1).max(TITLE_MAX).optional(),
@@ -242,7 +242,7 @@ export function registerFlowchartTools(server: McpServer) {
       if (touchesDocument) await assertCanEditFlow(chart.id, actor.id);
 
       await db.flowchart.update({ where: { id: chart.id }, data: { ...data, updatedByMemberId: actor.id } });
-      const backInFlowReview = touchesDocument
+      const signOffsClearedOn = touchesDocument
         ? await afterFlowSaved({ flowchartId: chart.id, before: stored, after: saved, actorMemberId: actor.id })
         : [];
       return json({
@@ -250,7 +250,7 @@ export function registerFlowchartTools(server: McpServer) {
         flowchartId: chart.id,
         ...linkFor(appPath.flowchart(chart.id)),
         title: args.title ?? chart.title,
-        ...(backInFlowReview.length > 0 ? { backInFlowReview } : {}),
+        ...(signOffsClearedOn.length > 0 ? { signOffsClearedOn } : {}),
         ...describe(saved),
       });
     },
@@ -269,11 +269,11 @@ export function registerFlowchartTools(server: McpServer) {
       // Deleting a process's flow is changing it: the task goes back to be agreed.
       const taskIds = await processTaskIdsOn(chart.id);
       await db.flowchart.delete({ where: { id: chart.id } });
-      const backInFlowReview = await reopenForFlowChange({ taskIds, actorMemberId: actor.id });
+      const signOffsClearedOn = await clearSignOffsForFlowChange({ taskIds, actorMemberId: actor.id });
       return json({
         deleted: true,
         title: chart.title,
-        ...(backInFlowReview.length > 0 ? { backInFlowReview } : {}),
+        ...(signOffsClearedOn.length > 0 ? { signOffsClearedOn } : {}),
       });
     },
   );

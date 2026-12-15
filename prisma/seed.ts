@@ -18,7 +18,6 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { hashPassword } from "../src/backend/auth/password";
 import { linearFlow } from "../src/shared/domain/flow-layout";
-import { STAGE_STATUS } from "../src/shared/domain/process";
 
 loadEnv({ path: ".env.local", quiet: true });
 
@@ -527,34 +526,15 @@ async function main() {
     },
   ];
 
-  // A process section with one process in it, so the flow-first task page has
-  // something to show: a goal, a flow, steps tied to its boxes, and a review
-  // that has not started. In a two-person workspace the founder holds both
-  // gates; a real team names a PM and a CEO in the section's settings.
-  const processSpace = await db.space.upsert({
-    where: { workspaceId_name: { workspaceId: workspace.id, name: "Processes" } },
-    update: {
-      isProcess: true,
-      pmReviewerMemberId: employerMember.id,
-      ceoMemberId: employerMember.id,
-    },
-    create: {
-      workspaceId: workspace.id,
-      name: "Processes",
-      colorToken: "teal",
-      description: "How things work here: agreed, built, then shown",
-      position: (seedSpaces.length + 1) * 100,
-      isProcess: true,
-      pmReviewerMemberId: employerMember.id,
-      ceoMemberId: employerMember.id,
-      createdByMemberId: employerMember.id,
-    },
-    select: { id: true },
+  // One process task, so the flow-first task page has something to show: a
+  // goal, a flow, steps tied to its boxes, and a review nobody has signed
+  // yet. It sits in an ordinary section in an ordinary status — being a
+  // process is the task's own switch. In a two-person workspace the founder
+  // holds both sign-offs; a real team names a PM and a CEO in Settings.
+  await db.workspace.update({
+    where: { id: workspace.id },
+    data: { pmReviewerMemberId: employerMember.id, ceoMemberId: employerMember.id },
   });
-  // Imported here, not at the top: the module opens the app's own database
-  // client the moment it is evaluated, which must be after the env is loaded.
-  const { ensureProcessStatuses } = await import("../src/backend/process/statuses");
-  await ensureProcessStatuses(workspace.id);
 
   const paywallTitle = "Paywall: how clients pay";
   const paywallSteps = [
@@ -579,15 +559,15 @@ async function main() {
   await db.task.create({
     data: {
       workspaceId: workspace.id,
-      spaceId: processSpace.id,
+      spaceId: spaceIds.get(seedSpaces[0]!.name) ?? null,
+      isProcess: true,
       title: paywallTitle,
       goal:
         "Clients should be able to pay for an order without a manager stepping in. Today every payment is confirmed by hand, which holds suppliers up by a day.",
       flowchartId: paywallChart.id,
       ownerMemberId: employeeMember.id,
       creatorMemberId: employeeMember.id,
-      pmReviewerMemberId: employerMember.id,
-      status: STAGE_STATUS.DRAFT,
+      status: "TODO",
       priority: "HIGH",
       category: "DEVELOPMENT",
       confirmedByHuman: true,

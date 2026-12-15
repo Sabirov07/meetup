@@ -19,7 +19,7 @@ import {
   Workflow,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { toast } from "sonner";
 import { fetchFlowcharts } from "@/backend/actions/flowcharts";
 import { drawTaskFlow, runProcessAction } from "@/backend/actions/process";
@@ -32,23 +32,23 @@ import {
   reorderSubtasks,
   updateStep,
 } from "@/backend/actions/subtasks";
-import { updateSpace } from "@/backend/actions/spaces";
 import { updateTask } from "@/backend/actions/tasks";
 import {
   GOAL_MAX,
-  PROCESS_STAGES,
+  SIGN_OFFS,
+  SIGN_OFF_HOLDER,
   STEP_ACTORS,
-  actionNeedsComment,
-  actionTakesComment,
   availableActions,
-  flowReviewGaps,
   linkableNodes,
+  nextSignOff,
   processRole,
-  stageOf,
-  stepsWithoutRealScreenshot,
+  reviewStateOf,
+  signOffGaps,
   type ProcessAction,
   type ProcessRole,
-  type ProcessStage,
+  type ReviewGap,
+  type ReviewState,
+  type SignOff,
   type StepActor,
 } from "@/shared/domain/process";
 import { parseSubtaskLines } from "@/shared/domain/subtasks";
@@ -57,7 +57,6 @@ import type {
   MemberSummary,
   ProcessApproval,
   ProcessView,
-  SpaceSummary,
   SubtaskRef,
   TaskView,
 } from "@/shared/domain/types";
@@ -65,7 +64,7 @@ import type { TranslationKey } from "@/shared/i18n";
 import { useI18n, useT } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Avatar } from "@/frontend/components/ui/avatar";
-import { Badge, Dot } from "@/frontend/components/ui/badge";
+import { Dot } from "@/frontend/components/ui/badge";
 import { Button } from "@/frontend/components/ui/button";
 import { Tooltip } from "@/frontend/components/ui/feedback";
 import { Input, Textarea } from "@/frontend/components/ui/field";
@@ -87,10 +86,11 @@ import { useTasks } from "./task-store";
  * The process half of the task page: Goal, Flow, Steps with screenshots, and
  * Review.
  *
- * Shown only for a task filed in a process section. It is the same task and
- * the same drawer — the steps here are the task's own checklist, the flow is
- * an ordinary flowchart it points at — with the blocks that turn a list of
- * work into something that can be agreed, built and signed off.
+ * Shown for any task that is a process — switched on for the task itself, or
+ * for the whole section it is filed in. It is the same task in the same
+ * status as before: the steps here are its own checklist, the flow is an
+ * ordinary flowchart it points at. The blocks add what turns a list of work
+ * into something that can be agreed, built and signed off.
  *
  * What each person can do is decided by `processRole` and `availableActions`,
  * the same functions the server runs before it obeys. A control that is not
@@ -118,7 +118,6 @@ export function ProcessBlocks({
   const { currentMemberId, upsertTask } = useTasks();
   const t = useT();
 
-  const stage = stageOf(task.status) ?? "DRAFT";
   const role = processRole(
     {
       ownerId: task.owner?.id ?? null,
@@ -128,6 +127,8 @@ export function ProcessBlocks({
     },
     currentMemberId,
   );
+  /** Where the review stands, read exactly as the server reads it. */
+  const review = reviewStateOf(process, task.subtasks);
 
   /** The flow box whose step is open, which is also the highlighted step. */
   const [openNode, setOpenNode] = useState<string | null>(null);
@@ -213,7 +214,6 @@ export function ProcessBlocks({
       <StepsBlock
         task={task}
         process={process}
-        stage={stage}
         canEdit={role.canEdit}
         openNode={openNode}
         onOpenNode={showInFlow}
@@ -225,7 +225,7 @@ export function ProcessBlocks({
       <ReviewBlock
         task={task}
         process={process}
-        stage={stage}
+        review={review}
         role={role}
         apply={apply}
         onComment={onComment}
@@ -580,7 +580,6 @@ function FlowBlock({
 function StepsBlock({
   task,
   process,
-  stage,
   canEdit,
   openNode,
   onOpenNode,
@@ -590,7 +589,6 @@ function StepsBlock({
 }: {
   task: TaskView;
   process: ProcessView;
-  stage: ProcessStage;
   canEdit: boolean;
   openNode: string | null;
   onOpenNode: (nodeId: string | null) => void;
@@ -644,7 +642,7 @@ function StepsBlock({
               step={step}
               number={index + 1}
               count={task.subtasks.length}
-              stage={stage}
+              flowAgreed={process.flowApproval !== null}
               canEdit={canEdit}
               members={members}
               boxes={boxes}
@@ -696,7 +694,7 @@ function StepCard({
   step,
   number,
   count,
-  stage,
+  flowAgreed,
   canEdit,
   members,
   boxes,
@@ -710,7 +708,8 @@ function StepCard({
   step: SubtaskRef;
   number: number;
   count: number;
-  stage: ProcessStage;
+  /** The flow has been agreed, so what is added from here on is the build. */
+  flowAgreed: boolean;
   canEdit: boolean;
   members: MemberSummary[];
   boxes: { id: string; label: string }[];
@@ -952,9 +951,9 @@ function StepCard({
         step={step}
         number={number}
         canEdit={canEdit}
-        // Before the build a screenshot is a drawing of the screen to come;
-        // once building has started it is, by default, the screen itself.
-        defaultKind={stage === "DRAFT" || stage === "FLOW_REVIEW" ? "MOCK" : "REAL"}
+        // Until the flow is agreed a screenshot is a drawing of the screen to
+        // come; after that it is, by default, the screen itself.
+        defaultKind={flowAgreed ? "REAL" : "MOCK"}
         apply={apply}
       />
     </li>
@@ -965,193 +964,111 @@ function StepCard({
 // Review
 // ---------------------------------------------------------------------------
 
-/** How each move reads on its button, and how loud the button is. */
-const ACTION_BUTTON: Record<
-  ProcessAction,
-  { label: TranslationKey; variant: "primary" | "secondary" | "ghost" }
-> = {
-  REQUEST_FLOW: { label: "process.action.REQUEST_FLOW", variant: "primary" },
-  APPROVE_FLOW: { label: "process.action.APPROVE_FLOW", variant: "primary" },
-  REQUEST_PM: { label: "process.action.REQUEST_PM", variant: "primary" },
-  APPROVE_PM: { label: "process.action.APPROVE_PM", variant: "primary" },
-  CHANGES_PM: { label: "process.action.CHANGES_PM", variant: "secondary" },
-  REQUEST_CEO: { label: "process.action.REQUEST_CEO", variant: "primary" },
-  APPROVE_CEO: { label: "process.action.APPROVE_CEO", variant: "primary" },
-  CHANGES_CEO: { label: "process.action.CHANGES_CEO", variant: "secondary" },
-  REOPEN: { label: "process.action.REOPEN", variant: "ghost" },
+/** How each move reads on its button. */
+const ACTION_LABEL: Record<ProcessAction, TranslationKey> = {
+  APPROVE_FLOW: "process.action.APPROVE_FLOW",
+  APPROVE_BUILD: "process.action.APPROVE_BUILD",
+  APPROVE_RESULT: "process.action.APPROVE_RESULT",
+  WITHDRAW: "process.action.WITHDRAW",
 };
 
+/**
+ * The review: three sign-offs, each a line that says who gave it or who it is
+ * waiting on.
+ *
+ * It sits beside the task's status and never changes it. Nothing is "sent"
+ * for review either: a sign-off is waiting on its holder from the moment the
+ * task has what that sign-off needs, and until then the block names what is
+ * missing — to everyone, since whoever reads it may be the one to add it.
+ */
 function ReviewBlock({
   task,
   process,
-  stage,
+  review,
   role,
   apply,
   onComment,
 }: {
   task: TaskView;
   process: ProcessView;
-  stage: ProcessStage;
+  review: ReviewState;
   role: ProcessRole;
   apply: Apply;
   onComment: (about: string) => void;
 }) {
   const { t } = useI18n();
   const [running, setRunning] = useState<ProcessAction | null>(null);
-  /** The send-back whose reason is being written. */
-  const [explaining, setExplaining] = useState<ProcessAction | null>(null);
+  /** A sign-off is being taken back, and the reason for it written. */
+  const [withdrawing, setWithdrawing] = useState(false);
   const [reason, setReason] = useState("");
 
-  const actions = availableActions(stage, role, { pmApproved: process.pmApproval !== null });
-  // With the shortcut back to the CEO on offer, it is the obvious next move
-  // and the longer way round becomes the alternative.
-  const shortcut = actions.includes("REQUEST_CEO");
+  const actions = availableActions(review, role);
+  const next = nextSignOff(review);
+  const gaps = next ? signOffGaps(next, review) : [];
+  const approve = actions.find((action) => action !== "WITHDRAW") ?? null;
+  const mayWithdraw = actions.includes("WITHDRAW");
 
-  const gaps = flowReviewGaps({
-    goal: process.goal,
-    hasFlow: (process.flow?.document.nodes.length ?? 0) > 0,
-    stepCount: task.subtasks.length,
-  });
-  const withoutReal = stepsWithoutRealScreenshot(task.subtasks).length;
+  const holderOf = (signOff: SignOff) =>
+    SIGN_OFF_HOLDER[signOff] === "pm" ? process.pmReviewer : process.ceo;
+  const approvalOf: Record<SignOff, ProcessApproval | null> = {
+    FLOW: process.flowApproval,
+    BUILD: process.pmApproval,
+    RESULT: process.ceoApproval,
+  };
 
-  /** Why a move cannot be made yet, for the one person who could make it. */
-  function blockedBy(action: ProcessAction): string | null {
-    if (action === "REQUEST_FLOW" && gaps.length > 0) {
-      return t("process.review.needs", {
-        list: gaps.map((gap) => t(`process.review.gap.${gap}`)).join(", "),
-      });
+  function gapText(gap: ReviewGap): string {
+    if (gap === "realScreenshots") {
+      return t("process.review.gap.realScreenshots", { count: review.stepsWithoutReal });
     }
-    if (
-      (action === "REQUEST_FLOW" || action === "REQUEST_PM") &&
-      !process.pmReviewer
-    ) {
-      return t("process.review.noPm");
-    }
-    if (action === "APPROVE_PM" || action === "REQUEST_CEO") {
-      if (!process.ceo) return t("process.review.noCeo");
-      if (task.subtasks.length === 0) return t("process.review.gap.steps");
-      if (withoutReal > 0) return t("process.review.needsReal", { count: withoutReal });
-    }
-    return null;
+    return t(`process.review.gap.${gap}`);
   }
 
   async function run(action: ProcessAction, comment?: string) {
     setRunning(action);
     const done = await apply(
-      runProcessAction({ taskId: task.id, action, comment: comment ?? null }),
+      runProcessAction({ taskId: task.id, action, comment: comment?.trim() || null }),
       "process.review.failed",
     );
     setRunning(null);
-    if (done) {
-      setExplaining(null);
-      setReason("");
-      if (action === "APPROVE_CEO") toast.success(t("process.review.approvedToast"));
-    }
+    if (!done) return;
+    setWithdrawing(false);
+    setReason("");
+    if (action === "APPROVE_RESULT") toast.success(t("process.review.approvedToast"));
   }
 
-  const author = task.owner ?? task.creator;
-  const waiting: Record<ProcessStage, string> = {
-    DRAFT: t("process.review.waiting.DRAFT"),
-    FLOW_REVIEW: process.pmReviewer
-      ? t("process.review.waiting.FLOW_REVIEW", { name: process.pmReviewer.name })
-      : t("process.review.noPm"),
-    BUILDING: author
-      ? t("process.review.waiting.BUILDING", { name: author.name })
-      : t("process.review.waiting.BUILDING.nobody"),
-    PM_REVIEW: process.pmReviewer
-      ? t("process.review.waiting.PM_REVIEW", { name: process.pmReviewer.name })
-      : t("process.review.noPm"),
-    CEO_REVIEW: process.ceo
-      ? t("process.review.waiting.CEO_REVIEW", { name: process.ceo.name })
-      : t("process.review.noCeo"),
-    DONE: t("process.review.waiting.DONE"),
-  };
-
-  const stageIndex = PROCESS_STAGES.indexOf(stage);
-
-  // On a narrow screen the row holds three stages of six. It is scrolled so
-  // the one the task is in sits in the middle — by setting the row's own
-  // offset, because `scrollIntoView` would also drag the whole task down to
-  // this block the moment it opened.
-  const stagesRow = useRef<HTMLOListElement>(null);
-  const currentStage = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    const row = stagesRow.current;
-    const chip = currentStage.current;
-    if (!row || !chip) return;
-    row.scrollLeft = chip.offsetLeft - row.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2;
-  }, [stage]);
+  const holder = next ? holderOf(next) : null;
 
   return (
     <Block icon={ShieldCheck} title={t("process.review")} onComment={() => onComment(t("process.review"))}>
-      {/* Where it stands, along the whole line it travels. */}
-      <ol
-        ref={stagesRow}
-        // One row that scrolls, rather than one that wraps: wrapped, the
-        // line between two stages ends up dangling at the start of a row.
-        className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        aria-label={t("process.review.stages")}
-      >
-        {PROCESS_STAGES.map((s, index) => {
-          const past = index < stageIndex || stage === "DONE";
-          const current = index === stageIndex && stage !== "DONE";
-          return (
-            <li
-              key={s}
-              ref={index === stageIndex ? currentStage : undefined}
-              className="flex shrink-0 items-center gap-1"
-            >
-              {index > 0 && <span aria-hidden className="h-px w-3 bg-line-strong" />}
-              <span
-                aria-current={current ? "step" : undefined}
-                className={cn(
-                  "flex items-center gap-1 rounded-full border px-2 py-px text-2xs font-medium leading-5",
-                  current && "border-accent bg-accent-dim text-accent-bright",
-                  past && "border-transparent bg-success-dim text-success",
-                  !current && !past && "border-line text-text-faint",
-                )}
-              >
-                {past && <Check className="h-2.5 w-2.5" strokeWidth={3} />}
-                {t(`process.stage.${s}`)}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-
-      {/* The three gates: who opened each, and when. */}
-      <ul className="mt-3 space-y-1.5">
-        <GateRow
-          label={t("process.review.gate.flow")}
-          approval={process.flowApproval}
-          pending={stage === "FLOW_REVIEW"}
-          holder={process.pmReviewer}
-        />
-        <GateRow
-          label={t("process.review.gate.pm")}
-          approval={process.pmApproval}
-          pending={stage === "PM_REVIEW"}
-          holder={process.pmReviewer}
-        />
-        <GateRow
-          label={t("process.review.gate.ceo")}
-          approval={process.ceoApproval}
-          pending={stage === "CEO_REVIEW"}
-          holder={process.ceo}
-        />
+      <ul className="space-y-1.5">
+        {SIGN_OFFS.map((signOff) => (
+          <SignOffRow
+            key={signOff}
+            label={t(`process.signOff.${signOff}`)}
+            approval={approvalOf[signOff]}
+            holder={holderOf(signOff)}
+            state={
+              approvalOf[signOff]
+                ? "given"
+                : signOff !== next
+                  ? "later"
+                  : gaps.length === 0
+                    ? "waiting"
+                    : "notReady"
+            }
+          />
+        ))}
       </ul>
 
-      {/* What a build still lacks before the CEO can be shown it. */}
-      {(stage === "BUILDING" || stage === "PM_REVIEW") && withoutReal > 0 && (
+      {/* What stands between the task and its next sign-off. */}
+      {next && gaps.length > 0 && (
         <p className="mt-2.5 rounded-md bg-warning-dim px-2.5 py-1.5 text-2xs leading-4 text-warning">
-          {t("process.review.needsReal", { count: withoutReal })}
+          {t(`process.review.needs.${next}`, { list: gaps.map(gapText).join(", ") })}
         </p>
       )}
 
       <div className="mt-3 border-t border-line pt-3">
-        {actions.length === 0 ? (
-          <p className="text-xs text-text-muted">{waiting[stage]}</p>
-        ) : explaining ? (
+        {withdrawing ? (
           <div className="space-y-2">
             <Textarea
               autoFocus
@@ -1159,11 +1076,7 @@ function ReviewBlock({
               value={reason}
               maxLength={4000}
               aria-label={t("process.review.reason")}
-              placeholder={t(
-                actionNeedsComment(explaining)
-                  ? "process.review.reasonRequired"
-                  : "process.review.reasonOptional",
-              )}
+              placeholder={t("process.review.reasonOptional")}
               onChange={(event) => setReason(event.target.value)}
             />
             <div className="flex items-center justify-end gap-1.5">
@@ -1171,7 +1084,7 @@ function ReviewBlock({
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  setExplaining(null);
+                  setWithdrawing(false);
                   setReason("");
                 }}
               >
@@ -1180,57 +1093,51 @@ function ReviewBlock({
               <Button
                 variant="primary"
                 size="sm"
-                disabled={actionNeedsComment(explaining) && !reason.trim()}
-                loading={running === explaining}
-                onClick={() => void run(explaining, reason)}
+                loading={running === "WITHDRAW"}
+                onClick={() => void run("WITHDRAW", reason)}
               >
-                {t(ACTION_BUTTON[explaining].label)}
+                {t(ACTION_LABEL.WITHDRAW)}
               </Button>
             </div>
           </div>
-        ) : (
+        ) : approve || mayWithdraw ? (
           <div className="flex flex-wrap items-center gap-1.5">
-            {actions.map((action) => {
-              const button = ACTION_BUTTON[action];
-              const blocked = blockedBy(action);
-              const variant =
-                action === "REQUEST_PM" && shortcut ? ("secondary" as const) : button.variant;
-              const control = (
-                <Button
-                  key={action}
-                  variant={variant}
-                  size="sm"
-                  disabled={blocked !== null || (running !== null && running !== action)}
-                  loading={running === action}
-                  onClick={() =>
-                    actionTakesComment(action) ? setExplaining(action) : void run(action)
-                  }
-                  className={cn(action === "REOPEN" && "ml-auto")}
-                >
-                  {t(button.label)}
-                </Button>
-              );
-              return blocked ? (
-                <Tooltip key={action} content={blocked}>
-                  <span>{control}</span>
-                </Tooltip>
-              ) : (
-                control
-              );
-            })}
+            {approve && (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={gaps.length > 0 || running !== null}
+                loading={running === approve}
+                onClick={() => void run(approve)}
+              >
+                <Check className="h-3.5 w-3.5" />
+                {t(ACTION_LABEL[approve])}
+              </Button>
+            )}
+            {mayWithdraw && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={running !== null}
+                onClick={() => setWithdrawing(true)}
+                className="ml-auto"
+              >
+                {t(ACTION_LABEL.WITHDRAW)}
+              </Button>
+            )}
           </div>
+        ) : (
+          <p className="text-xs text-text-muted">
+            {!next
+              ? t("process.review.done")
+              : gaps.length > 0
+                ? t("process.review.notReadyNote")
+                : t(`process.review.waitingOn.${next}`, {
+                    // No holder is itself a gap, so by here there is one.
+                    name: holder?.name ?? "",
+                  })}
+          </p>
         )}
-
-        {/* Said out loud, not only in a tooltip: it is the thing to do next. */}
-        {!explaining &&
-          actions
-            .map((action) => blockedBy(action))
-            .filter((text, index, all): text is string => Boolean(text) && all.indexOf(text) === index)
-            .map((text) => (
-              <p key={text} className="mt-2 text-2xs leading-4 text-warning">
-                {text}
-              </p>
-            ))}
       </div>
 
       {process.knowledgeDocId && (
@@ -1239,24 +1146,28 @@ function ReviewBlock({
           className="mt-3 flex items-center gap-1.5 text-2xs text-accent-bright hover:underline"
         >
           <BookOpen className="h-3 w-3" />
-          {t(stage === "DONE" ? "process.review.page" : "process.review.pageOutdated")}
+          {t(next ? "process.review.pageOutdated" : "process.review.page")}
         </Link>
       )}
     </Block>
   );
 }
 
-function GateRow({
+function SignOffRow({
   label,
   approval,
-  pending,
   holder,
+  state,
 }: {
   label: string;
   approval: ProcessApproval | null;
-  /** The task is standing at this gate now. */
-  pending: boolean;
   holder: MemberSummary | null;
+  /**
+   * `waiting` is the next one and has all it needs, so it is on its holder;
+   * `notReady` is the next one with something still missing; `later` comes
+   * after a sign-off that has not been given yet.
+   */
+  state: "given" | "waiting" | "notReady" | "later";
 }) {
   const { t, f } = useI18n();
   const { now } = useTasks();
@@ -1264,11 +1175,13 @@ function GateRow({
   return (
     <li className="flex items-start gap-2 text-xs leading-5">
       <Dot
-        tone={approval ? "tone-success" : pending ? "tone-warning" : "tone-neutral"}
+        tone={state === "given" ? "tone-success" : state === "waiting" ? "tone-warning" : "tone-neutral"}
         className="mt-[7px] h-2 w-2"
       />
       <span className="min-w-0 flex-1">
-        <span className={cn("font-medium", approval ? "text-text" : "text-text-secondary")}>{label}</span>
+        <span className={cn("font-medium", state === "given" ? "text-text" : "text-text-secondary")}>
+          {label}
+        </span>
         <span className="text-text-muted">
           {" · "}
           {approval
@@ -1276,76 +1189,13 @@ function GateRow({
                 name: approval.by?.name ?? t("process.review.someone"),
                 when: f.dateTime(approval.at, now),
               })
-            : pending
-              ? holder
+            : !holder
+              ? t("process.review.nobodySet")
+              : state === "waiting"
                 ? t("process.review.waitingFor", { name: holder.name })
-                : t("process.review.nobodySet")
-              : t("process.review.notYet")}
+                : holder.name}
         </span>
       </span>
     </li>
-  );
-}
-
-/**
- * Shown on a task that has a goal or a flow but sits in an ordinary section.
- *
- * Everything a process needs is on the task; what is missing is the section's
- * switch, which lives in a settings dialog two menus away. This happens for
- * real — an assistant drafts the process and files it under a section it just
- * made — and without this the task simply looks as if nothing was written. So
- * the task says what is going on and offers the switch where the person is
- * already looking.
- */
-export function DormantProcessNotice({ section }: { section: SpaceSummary }) {
-  const t = useT();
-  const [working, setWorking] = useState(false);
-
-  async function switchOn() {
-    setWorking(true);
-    // The action refreshes the page, which hands the task back as a process.
-    const result = await updateSpace({ id: section.id, isProcess: true });
-    setWorking(false);
-    if (result.ok) {
-      toast.success(t("process.dormant.done", { section: section.name }), {
-        description: t("process.dormant.doneHint"),
-      });
-    } else {
-      toast.error(t("process.dormant.failed"), { description: result.error });
-    }
-  }
-
-  return (
-    <div className="mx-4 mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line-accent bg-accent-dim/40 px-3.5 py-3">
-      <Workflow className="h-4 w-4 shrink-0 text-accent-bright" />
-      <div className="min-w-0 flex-1 basis-64">
-        <p className="text-[13px] font-medium text-text">
-          {t("process.dormant.title", { section: section.name })}
-        </p>
-        <p className="mt-0.5 text-2xs leading-4 text-text-muted">{t("process.dormant.body")}</p>
-      </div>
-      <Button variant="primary" size="sm" loading={working} onClick={() => void switchOn()}>
-        {t("process.dormant.action")}
-      </Button>
-    </div>
-  );
-}
-
-/** The stage a process is in, as the pill in the task's header. */
-export function ProcessStagePill({ task }: { task: TaskView }) {
-  const t = useT();
-  const stage = stageOf(task.status) ?? "DRAFT";
-  const tone: Record<ProcessStage, string> = {
-    DRAFT: "tone-neutral",
-    FLOW_REVIEW: "tone-info",
-    BUILDING: "tone-accent",
-    PM_REVIEW: "tone-warning",
-    CEO_REVIEW: "tone-warning",
-    DONE: "tone-success",
-  };
-  return (
-    <Badge tone={tone[stage]} variant="outline" className="rounded-full px-2.5">
-      {t(`process.stage.${stage}`)}
-    </Badge>
   );
 }

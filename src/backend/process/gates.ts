@@ -1,184 +1,117 @@
 import { db } from "@/backend/db";
-import { mentionsIn } from "@/shared/domain/mentions";
 import { notifyOfMessage } from "@/backend/notifications/discussion";
+import { mentionsIn } from "@/shared/domain/mentions";
 import {
-  ACTION_TARGET,
-  STAGE_NAME,
-  STAGE_STATUS,
-  actionFitsStage,
-  actionNeedsComment,
-  actionTakesComment,
-  flowReviewGaps,
-  stepsWithoutRealScreenshot,
+  SIGN_OFF_HOLDER,
+  SIGN_OFF_NAME,
+  latestSignOff,
+  nextSignOff,
+  signOffGaps,
+  signOffOf,
   type ProcessAction,
-  type ProcessStage,
+  type SignOff,
 } from "@/shared/domain/process";
 import { ProcessError, loadProcessTask, memberName, roleOn, type ProcessTask } from "./access";
 import { publishProcessPage, type PageLabels } from "./publish";
 
 /**
- * Moving a process from one stage to the next.
+ * Giving, and taking back, a process's sign-offs.
  *
- * Every move — a request for review, an approval, a send-back — comes through
- * `performProcessAction`, whether it was a button in the drawer or a tool call
- * from Claude. It checks three things in order: that the move exists from
- * where the task stands, that this person is the one allowed to make it, and
- * that the task has what the next stage needs. Only then does the status
- * change, and it changes together with the record of who opened which gate.
+ * Review is three sign-offs in order — the flow agreed, the build reviewed,
+ * the result approved — each given by one named person. Every one of them
+ * comes through `performProcessAction`, whether it was a button on the task
+ * or a call from somewhere else, and it checks three things: that this is the
+ * sign-off the review is waiting on, that this person holds it, and that the
+ * task has what it needs.
  *
- * Approvals are for the version they were given to. Going back a stage clears
- * the approvals ahead of it, so a task can never sit in review wearing a tick
- * from a build that has since been changed. The feed keeps the history.
+ * None of it touches the task's status. The team moves work between its own
+ * statuses by hand, as it always has; a sign-off is a record beside that, not
+ * a column the task has to be dragged into.
+ *
+ * A sign-off is for the version it was given to. When the flow changes, all
+ * three are cleared, so a process never wears a tick from something that has
+ * since been redrawn. The activity feed keeps the history.
  */
 
 const COMMENT_MAX = 4000;
 
 export type ProcessActionResult = {
-  from: ProcessStage;
-  to: ProcessStage;
-  /** Members this move hands the task to, for the caller to say so. */
-  notified: { id: string; name: string }[];
+  action: ProcessAction;
+  /** The sign-off given or withdrawn. */
+  signOff: SignOff;
+  /** Who the review waits on next, for the caller to say so. */
+  waitingOn: { id: string; name: string } | null;
   /** The library page written, when the move was the final approval. */
   knowledgeDocId: string | null;
 };
 
+/** The columns each sign-off is recorded in. */
+const COLUMNS: Record<SignOff, { by: string; at: string }> = {
+  FLOW: { by: "flowApprovedByMemberId", at: "flowApprovedAt" },
+  BUILD: { by: "pmApprovedByMemberId", at: "pmApprovedAt" },
+  RESULT: { by: "ceoApprovedByMemberId", at: "ceoApprovedAt" },
+};
+
+function record(signOff: SignOff, by: string | null, at: Date | null): Record<string, unknown> {
+  return { [COLUMNS[signOff].by]: by, [COLUMNS[signOff].at]: at };
+}
+
 /** What the feed says for each move. */
-function summaryFor(action: ProcessAction, title: string, from: ProcessStage): string {
-  switch (action) {
-    case "REQUEST_FLOW":
-      return `sent “${title}” to flow review`;
-    case "APPROVE_FLOW":
-      return `approved the flow of “${title}”`;
-    case "REQUEST_PM":
-      return `sent “${title}” to PM review`;
-    case "APPROVE_PM":
-      return `approved the build of “${title}” and sent it to CEO review`;
-    case "CHANGES_PM":
-      return `asked for changes to “${title}”`;
-    case "REQUEST_CEO":
-      return `sent “${title}” back to CEO review`;
-    case "APPROVE_CEO":
+function summaryFor(action: ProcessAction, signOff: SignOff, title: string): string {
+  if (action === "WITHDRAW") return `withdrew the ${SIGN_OFF_NAME[signOff]} sign-off on “${title}”`;
+  switch (signOff) {
+    case "FLOW":
+      return `agreed the flow of “${title}”`;
+    case "BUILD":
+      return `reviewed the build of “${title}”`;
+    case "RESULT":
       return `approved “${title}”`;
-    case "CHANGES_CEO":
-      return `sent “${title}” back to building`;
-    case "REOPEN":
-      return from === "DONE"
-        ? `reopened “${title}”: its flow is back in review`
-        : `sent “${title}” back to flow review`;
   }
 }
 
-async function named(ids: (string | null)[]): Promise<{ id: string; name: string }[]> {
-  const wanted = [...new Set(ids.filter((id): id is string => Boolean(id)))];
-  if (wanted.length === 0) return [];
-  const rows = await db.workspaceMember.findMany({
-    where: { id: { in: wanted } },
-    select: { id: true, user: { select: { name: true } } },
-  });
-  return rows.map((row) => ({ id: row.id, name: row.user.name }));
-}
-
-/** Refuses the move unless this person holds the gate it goes through. */
-async function assertMayAct(task: ProcessTask, action: ProcessAction, memberId: string) {
+/** Refuses the move unless this person holds the sign-off it is about. */
+async function assertHolds(task: ProcessTask, signOff: SignOff, memberId: string) {
   const role = roleOn(task, memberId);
+  if (SIGN_OFF_HOLDER[signOff] === "pm") {
+    if (role.isPm) return;
+    const name = await memberName(task.parties.pmReviewerId);
+    throw name ? new ProcessError("errors.process.notPm", { name }) : new ProcessError("errors.process.noPm");
+  }
+  if (role.isCeo) return;
+  const name = await memberName(task.parties.ceoId);
+  throw name ? new ProcessError("errors.process.notCeo", { name }) : new ProcessError("errors.process.noCeo");
+}
 
-  switch (action) {
-    case "REQUEST_FLOW":
-    case "REQUEST_PM":
-    case "REQUEST_CEO":
-    case "REOPEN":
-      if (!role.canEdit) throw new ProcessError("errors.process.notAuthor");
+/** Refuses a sign-off the task is not ready for, naming the first thing missing. */
+function assertReady(task: ProcessTask, signOff: SignOff) {
+  const [gap] = signOffGaps(signOff, task.review);
+  switch (gap) {
+    case undefined:
       return;
-    case "APPROVE_FLOW":
-    case "APPROVE_PM":
-    case "CHANGES_PM": {
-      if (role.isPm) return;
-      const name = await memberName(task.parties.pmReviewerId);
-      throw name
-        ? new ProcessError("errors.process.notPm", { name })
-        : new ProcessError("errors.process.noPm");
-    }
-    case "APPROVE_CEO":
-    case "CHANGES_CEO": {
-      if (role.isCeo) return;
-      const name = await memberName(task.parties.ceoId);
-      throw name
-        ? new ProcessError("errors.process.notCeo", { name })
-        : new ProcessError("errors.process.noCeo");
-    }
+    case "goal":
+      throw new ProcessError("errors.process.needsGoal");
+    case "flow":
+      throw new ProcessError("errors.process.needsFlow");
+    case "steps":
+      throw new ProcessError("errors.process.needsSteps");
+    case "realScreenshots":
+      throw new ProcessError("errors.process.needsRealScreenshots", {
+        count: task.review.stepsWithoutReal,
+      });
+    case "pm":
+      throw new ProcessError("errors.process.noPm");
+    case "ceo":
+      throw new ProcessError("errors.process.noCeo");
   }
 }
 
-/** Refuses the move unless the task has what the stage it is entering needs. */
-function assertReadyFor(task: ProcessTask, action: ProcessAction) {
-  const target = ACTION_TARGET[action];
-
-  if (target === "FLOW_REVIEW") {
-    const [gap] = flowReviewGaps({
-      goal: task.goal,
-      hasFlow: (task.flowchart?.document.nodes.length ?? 0) > 0,
-      stepCount: task.subtasks.length,
-    });
-    if (gap === "goal") throw new ProcessError("errors.process.needsGoal");
-    if (gap === "flow") throw new ProcessError("errors.process.needsFlow");
-    if (gap === "steps") throw new ProcessError("errors.process.needsSteps");
-    // Somebody has to be there to agree to it.
-    if (!task.parties.pmReviewerId) throw new ProcessError("errors.process.noPm");
-  }
-
-  if (target === "PM_REVIEW" && !task.parties.pmReviewerId) {
-    throw new ProcessError("errors.process.noPm");
-  }
-
-  if (target === "CEO_REVIEW") {
-    if (!task.parties.ceoId) throw new ProcessError("errors.process.noCeo");
-    // A mock shows what was meant; the CEO is shown what was built.
-    if (task.subtasks.length === 0) throw new ProcessError("errors.process.needsSteps");
-    const missing = stepsWithoutRealScreenshot(task.subtasks).length;
-    if (missing > 0) throw new ProcessError("errors.process.needsRealScreenshots", { count: missing });
-    if (action === "REQUEST_CEO" && !task.pmApprovedAt) {
-      throw new ProcessError("errors.process.needsPmApproval");
-    }
-  }
-}
-
-/** The columns a move writes, beyond the status itself. */
-function approvalChanges(action: ProcessAction, memberId: string, now: Date): Record<string, unknown> {
-  const none = { by: null, at: null };
-  const flow = (v: { by: string | null; at: Date | null }) => ({
-    flowApprovedByMemberId: v.by,
-    flowApprovedAt: v.at,
-  });
-  const pm = (v: { by: string | null; at: Date | null }) => ({
-    pmApprovedByMemberId: v.by,
-    pmApprovedAt: v.at,
-  });
-  const ceo = (v: { by: string | null; at: Date | null }) => ({
-    ceoApprovedByMemberId: v.by,
-    ceoApprovedAt: v.at,
-  });
-  const mine = { by: memberId, at: now };
-
-  switch (action) {
-    // Back to agreeing the flow: nothing given after that point still stands.
-    case "REQUEST_FLOW":
-    case "REOPEN":
-      return { ...flow(none), ...pm(none), ...ceo(none) };
-    case "APPROVE_FLOW":
-      return flow(mine);
-    // A new build for the PM to look at.
-    case "REQUEST_PM":
-    case "CHANGES_PM":
-      return { ...pm(none), ...ceo(none) };
-    case "APPROVE_PM":
-      return { ...pm(mine), ...ceo(none) };
-    // The PM's approval is kept: see `availableActions` for why.
-    case "CHANGES_CEO":
-    case "REQUEST_CEO":
-      return ceo(none);
-    case "APPROVE_CEO":
-      return ceo(mine);
-  }
+/** Who holds the sign-off the review waits on after this move, if anyone does. */
+async function nextHolder(task: ProcessTask): Promise<{ id: string; name: string } | null> {
+  const next = nextSignOff(task.review);
+  if (!next) return null;
+  const id = SIGN_OFF_HOLDER[next] === "pm" ? task.parties.pmReviewerId : task.parties.ceoId;
+  const name = await memberName(id);
+  return id && name ? { id, name } : null;
 }
 
 export async function performProcessAction(input: {
@@ -187,6 +120,7 @@ export async function performProcessAction(input: {
   workspaceId?: string;
   actorMemberId: string;
   action: ProcessAction;
+  /** Why a sign-off is being taken back. Posted in the discussion. */
   comment?: string | null;
   /** Needed for the final approval, which writes the library page. */
   pageLabels?: PageLabels;
@@ -195,47 +129,40 @@ export async function performProcessAction(input: {
   if (!task) throw new ProcessError("errors.task.gone");
   if (!task.isProcess) throw new ProcessError("errors.process.notProcess");
 
-  // A task dropped into a process section with a status from the ordinary
-  // flow is a draft that has not been told so yet.
-  const from = task.stage ?? "DRAFT";
   const { action } = input;
-  if (!actionFitsStage(action, from)) throw new ProcessError("errors.process.wrongStage");
-
-  await assertMayAct(task, action, input.actorMemberId);
-  assertReadyFor(task, action);
-
-  const comment = actionTakesComment(action) ? (input.comment?.trim() ?? "") : "";
-  if (actionNeedsComment(action) && !comment) throw new ProcessError("errors.process.commentRequired");
-  if (comment.length > COMMENT_MAX) throw new ProcessError("errors.task.noteTooLong");
-  if (action === "APPROVE_CEO" && !input.pageLabels) {
-    throw new Error("The final approval needs the page labels.");
-  }
-
-  const to = ACTION_TARGET[action];
   const now = new Date();
+  const comment = action === "WITHDRAW" ? (input.comment?.trim() ?? "") : "";
+  if (comment.length > COMMENT_MAX) throw new ProcessError("errors.task.noteTooLong");
 
-  await db.task.update({
-    where: { id: task.id },
-    data: {
-      status: STAGE_STATUS[to],
-      completedAt: to === "DONE" ? now : null,
-      ...approvalChanges(action, input.actorMemberId, now),
-      // A person moved it through a gate: that is a confirmed commitment.
-      confirmedByHuman: true,
-      needsReview: false,
-    },
-  });
-
-  // Who the task now waits on. A send-back waits on whoever builds it.
-  const notified = await named(
-    to === "FLOW_REVIEW" || to === "PM_REVIEW"
-      ? [task.parties.pmReviewerId]
-      : to === "CEO_REVIEW"
-        ? [task.parties.ceoId]
-        : to === "BUILDING" || to === "DONE"
-          ? [task.ownerMemberId ?? task.creatorMemberId]
-          : [],
-  ).then((people) => people.filter((person) => person.id !== input.actorMemberId));
+  let signOff: SignOff;
+  if (action === "WITHDRAW") {
+    // Only the latest one: taking back an earlier sign-off while a later one
+    // stands would leave a result approved on a flow nobody has agreed.
+    const latest = latestSignOff(task.review);
+    if (!latest) throw new ProcessError("errors.process.nothingToWithdraw");
+    await assertHolds(task, latest, input.actorMemberId);
+    signOff = latest;
+    await db.task.update({ where: { id: task.id }, data: record(signOff, null, null) });
+  } else {
+    const wanted = signOffOf(action)!;
+    // Out of order, or given already by the time the button was pressed.
+    if (nextSignOff(task.review) !== wanted) throw new ProcessError("errors.process.wrongStage");
+    await assertHolds(task, wanted, input.actorMemberId);
+    assertReady(task, wanted);
+    if (wanted === "RESULT" && !input.pageLabels) {
+      throw new Error("The final approval needs the page labels.");
+    }
+    signOff = wanted;
+    await db.task.update({
+      where: { id: task.id },
+      data: {
+        ...record(signOff, input.actorMemberId, now),
+        // A person signed it off: that is a confirmed commitment.
+        confirmedByHuman: true,
+        needsReview: false,
+      },
+    });
+  }
 
   if (comment) {
     const roster = await db.workspaceMember.findMany({
@@ -264,83 +191,75 @@ export async function performProcessAction(input: {
     });
   }
 
+  // Re-read: who it waits on next, and the page, follow from the task as it
+  // now stands.
+  const after = (await loadProcessTask(task.id, task.workspaceId)) ?? task;
+  const waitingOn = await nextHolder(after);
+
   await db.activityEvent.create({
     data: {
       workspaceId: task.workspaceId,
       actorMemberId: input.actorMemberId,
-      type: to === "DONE" ? "TASK_COMPLETED" : from === "DONE" ? "TASK_REOPENED" : "TASK_STATUS_CHANGED",
-      summary: summaryFor(action, task.title, from),
+      type: "TASK_UPDATED",
+      summary: summaryFor(action, signOff, task.title),
       taskId: task.id,
       metadata: {
-        field: "status",
-        from: STAGE_STATUS[from],
-        to: STAGE_STATUS[to],
+        field: "review",
         process: action,
-        notified: notified.map((person) => person.id),
+        signOff,
+        waitingOn: waitingOn?.id ?? null,
       },
     },
   });
 
   let knowledgeDocId: string | null = null;
-  if (action === "APPROVE_CEO") {
-    // Re-read: the page is written from the task as approved, status and all.
-    const approved = await loadProcessTask(task.id, task.workspaceId);
-    if (approved) {
-      knowledgeDocId = await publishProcessPage({
-        task: approved,
-        actorMemberId: input.actorMemberId,
-        labels: input.pageLabels!,
-      });
-    }
+  if (action === "APPROVE_RESULT") {
+    knowledgeDocId = await publishProcessPage({
+      task: after,
+      actorMemberId: input.actorMemberId,
+      labels: input.pageLabels!,
+    });
   }
 
-  return { from, to, notified, knowledgeDocId };
+  return { action, signOff, waitingOn, knowledgeDocId };
 }
 
 /**
- * Sends agreed work back to flow review because its flow changed.
+ * Clears a process's sign-offs because its flow changed.
  *
  * Not a move anyone chose: it follows from editing the chart, so it skips the
  * role check — whoever was allowed to change the flow has, and the rule is
- * about what that means for the task. Returns the titles it reopened.
+ * about what that means for the review. Returns the titles of the tasks whose
+ * sign-offs were cleared; a task nobody had signed anything on is left alone.
  */
-export async function reopenForFlowChange(input: {
+export async function clearSignOffsForFlowChange(input: {
   taskIds: string[];
   actorMemberId: string;
 }): Promise<string[]> {
-  const reopened: string[] = [];
+  const cleared: string[] = [];
   for (const taskId of input.taskIds) {
     const task = await loadProcessTask(taskId);
-    if (!task?.isProcess || !task.stage) continue;
-    if (!actionFitsStage("REOPEN", task.stage)) continue;
+    if (!task?.isProcess || !latestSignOff(task.review)) continue;
 
     await db.task.update({
       where: { id: task.id },
-      data: {
-        status: STAGE_STATUS.FLOW_REVIEW,
-        completedAt: null,
-        ...approvalChanges("REOPEN", input.actorMemberId, new Date()),
-      },
+      data: { ...record("FLOW", null, null), ...record("BUILD", null, null), ...record("RESULT", null, null) },
     });
     await db.activityEvent.create({
       data: {
         workspaceId: task.workspaceId,
         actorMemberId: input.actorMemberId,
-        type: task.stage === "DONE" ? "TASK_REOPENED" : "TASK_STATUS_CHANGED",
-        summary: `changed the flow of “${task.title}”, so it is back in flow review`,
+        type: "TASK_UPDATED",
+        summary: `changed the flow of “${task.title}”, so its review starts again`,
         taskId: task.id,
         metadata: {
-          field: "status",
-          from: STAGE_STATUS[task.stage],
-          to: STAGE_STATUS.FLOW_REVIEW,
-          process: "REOPEN",
-          notified: task.parties.pmReviewerId ? [task.parties.pmReviewerId] : [],
+          field: "review",
+          process: "FLOW_CHANGED",
+          waitingOn: task.parties.pmReviewerId,
         },
       },
     });
-    reopened.push(task.title);
+    cleared.push(task.title);
   }
-  return reopened;
+  return cleared;
 }
-
-export { STAGE_NAME };

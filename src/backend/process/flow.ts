@@ -3,7 +3,7 @@ import { parseFlowchartDocument, type FlowchartDocument } from "@/shared/domain/
 import { linearFlow } from "@/shared/domain/flow-layout";
 import { flowSignature } from "@/shared/domain/process";
 import { ProcessError, assertCanEdit, loadProcessTask, type ProcessTask } from "./access";
-import { reopenForFlowChange } from "./gates";
+import { clearSignOffsForFlowChange } from "./gates";
 
 /**
  * A process's flow is an ordinary flowchart that a task points at.
@@ -13,26 +13,19 @@ import { reopenForFlowChange } from "./gates";
  * flowchart editor, `edit_flowchart` over MCP. So the two rules about a
  * process's flow are enforced here, at the chart, for every one of them:
  * only the author and the PM reviewer may change it, and changing it after it
- * was agreed sends the task back to be agreed again.
+ * was agreed clears the sign-offs, so it is agreed again.
  */
 
 /** The process tasks a chart is the flow of. Usually none, or one. */
 async function processTasksOn(flowchartId: string): Promise<ProcessTask[]> {
-  const rows = await db.task.findMany({
-    where: { flowchartId, space: { isProcess: true } },
-    select: { id: true },
-  });
+  const rows = await db.task.findMany({ where: { flowchartId }, select: { id: true } });
   const tasks = await Promise.all(rows.map((row) => loadProcessTask(row.id)));
-  return tasks.filter((task): task is ProcessTask => task !== null);
+  return tasks.filter((task): task is ProcessTask => task !== null && task.isProcess);
 }
 
 /** Their ids alone, for a caller about to delete the chart. */
 export async function processTaskIdsOn(flowchartId: string): Promise<string[]> {
-  const rows = await db.task.findMany({
-    where: { flowchartId, space: { isProcess: true } },
-    select: { id: true },
-  });
-  return rows.map((row) => row.id);
+  return (await processTasksOn(flowchartId)).map((task) => task.id);
 }
 
 /** Refuses a change to a chart that is some process's flow, unless this person may edit that process. */
@@ -48,8 +41,8 @@ export async function assertCanEditFlow(flowchartId: string, memberId: string): 
 
 /**
  * Call after a chart's document is saved. If what the flow says changed — not
- * merely where its boxes sit — every process built on it goes back to flow
- * review. Returns the titles of the tasks that moved.
+ * merely where its boxes sit — every process built on it has its sign-offs
+ * cleared. Returns the titles of the tasks whose review starts again.
  */
 export async function afterFlowSaved(input: {
   flowchartId: string;
@@ -59,7 +52,7 @@ export async function afterFlowSaved(input: {
 }): Promise<string[]> {
   if (flowSignature(input.before) === flowSignature(input.after)) return [];
   const tasks = await processTasksOn(input.flowchartId);
-  return reopenForFlowChange({
+  return clearSignOffsForFlowChange({
     taskIds: tasks.map((task) => task.id),
     actorMemberId: input.actorMemberId,
   });
@@ -73,7 +66,7 @@ export async function afterFlowSwapped(input: {
   taskId: string;
   actorMemberId: string;
 }): Promise<string[]> {
-  return reopenForFlowChange({ taskIds: [input.taskId], actorMemberId: input.actorMemberId });
+  return clearSignOffsForFlowChange({ taskIds: [input.taskId], actorMemberId: input.actorMemberId });
 }
 
 /**

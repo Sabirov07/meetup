@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { createSpace, deleteSpace, updateSpace } from "@/backend/actions/spaces";
-import { ACCENT_TOKENS, type MemberSummary, type SpaceSummary } from "@/shared/domain/types";
+import { ACCENT_TOKENS, type SpaceSummary } from "@/shared/domain/types";
 import { useI18n } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Button } from "@/frontend/components/ui/button";
@@ -17,17 +17,8 @@ import {
   DialogTitle,
 } from "@/frontend/components/ui/dialog";
 import { Switch } from "@/frontend/components/ui/feedback";
-import {
-  Field,
-  Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-} from "@/frontend/components/ui/field";
+import { Field, Input } from "@/frontend/components/ui/field";
 import { spaceDot } from "./space-color";
-
-const NOBODY = "__nobody__";
 
 /**
  * Creating and editing a section.
@@ -39,24 +30,22 @@ const NOBODY = "__nobody__";
  * Deliberately not a form library: three controls, one of which is a colour
  * swatch row, is below the weight at which react-hook-form earns its import.
  *
- * The one setting with consequences is "process section". It is what makes the
- * tasks filed here show a goal, a flow, screenshots and review gates, and it
- * names the two people who hold those gates — so the dialog says what the
- * switch does to the tasks already inside, in both directions.
+ * "Process section" is a shortcut, not a different kind of section: it makes
+ * every task filed here a process — goal, flow, steps with screenshots,
+ * review — without switching each one on by hand. A single task anywhere can
+ * be made a process from its own page, and the tasks here keep whatever
+ * status they are in either way.
  */
 export function SpaceDialog({
   open,
   onOpenChange,
   space,
-  members = [],
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Present means edit, absent means create. */
   space?: SpaceSummary | null;
-  /** The workspace's people, to choose a process section's reviewers from. */
-  members?: MemberSummary[];
   onSaved?: (space: SpaceSummary) => void;
 }) {
   const { t } = useI18n();
@@ -66,8 +55,6 @@ export function SpaceDialog({
   const [description, setDescription] = useState("");
   const [colorToken, setColorToken] = useState<string>("violet");
   const [isProcess, setIsProcess] = useState(false);
-  const [pmReviewerId, setPmReviewerId] = useState<string>(NOBODY);
-  const [ceoId, setCeoId] = useState<string>(NOBODY);
   const [saving, setSaving] = useState(false);
 
   // Re-seed whenever the dialog opens, or opens on a different section, so a
@@ -84,8 +71,6 @@ export function SpaceDialog({
     setDescription(space?.description ?? "");
     setColorToken(space?.colorToken ?? "violet");
     setIsProcess(space?.isProcess ?? false);
-    setPmReviewerId(space?.pmReviewerMemberId ?? NOBODY);
-    setCeoId(space?.ceoMemberId ?? NOBODY);
     setSaving(false);
   }
 
@@ -95,21 +80,14 @@ export function SpaceDialog({
     if (!trimmed || saving) return;
 
     setSaving(true);
-    // The process settings are sent only when they differ from what is
-    // stored: they are an administrator's to change, and an untouched switch
-    // must not turn renaming a section into a refused request for someone
-    // who is not one.
-    const pmReviewerMemberId = pmReviewerId === NOBODY ? null : pmReviewerId;
-    const ceoMemberId = ceoId === NOBODY ? null : ceoId;
+    // The switch is sent only when it differs from what is stored: it is an
+    // administrator's to change, and an untouched one must not turn renaming
+    // a section into a refused request for someone who is not one.
     const payload = {
       name: trimmed,
       colorToken: colorToken as (typeof ACCENT_TOKENS)[number],
       description: description.trim() || null,
       ...(isProcess !== (space?.isProcess ?? false) ? { isProcess } : {}),
-      ...(isProcess && pmReviewerMemberId !== (space?.pmReviewerMemberId ?? null)
-        ? { pmReviewerMemberId }
-        : {}),
-      ...(isProcess && ceoMemberId !== (space?.ceoMemberId ?? null) ? { ceoMemberId } : {}),
     };
     const result = space
       ? await updateSpace({ id: space.id, ...payload })
@@ -208,36 +186,6 @@ export function SpaceDialog({
                   className="mt-0.5"
                 />
               </label>
-
-              {isProcess && (
-                <div className="mt-3 space-y-3 border-t border-line pt-3">
-                  <Field label={t("spaces.process.pm")}>
-                    <ReviewerSelect
-                      value={pmReviewerId}
-                      onChange={setPmReviewerId}
-                      members={members}
-                      label={t("spaces.process.pm")}
-                    />
-                    <p className="text-2xs leading-4 text-text-faint">{t("spaces.process.pmHint")}</p>
-                  </Field>
-                  <Field label={t("spaces.process.ceo")}>
-                    <ReviewerSelect
-                      value={ceoId}
-                      onChange={setCeoId}
-                      members={members}
-                      label={t("spaces.process.ceo")}
-                    />
-                    <p className="text-2xs leading-4 text-text-faint">{t("spaces.process.ceoHint")}</p>
-                  </Field>
-                </div>
-              )}
-
-              {/* What the switch does to the work already filed here. */}
-              {space && space.totalTasks > 0 && isProcess !== space.isProcess && (
-                <p className="mt-2.5 text-2xs leading-4 text-warning">
-                  {t(isProcess ? "spaces.process.turningOn" : "spaces.process.turningOff")}
-                </p>
-              )}
             </div>
           </DialogBody>
 
@@ -258,39 +206,6 @@ export function SpaceDialog({
         </form>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function ReviewerSelect({
-  value,
-  onChange,
-  members,
-  label,
-}: {
-  value: string;
-  onChange: (next: string) => void;
-  members: MemberSummary[];
-  label: string;
-}) {
-  const { t } = useI18n();
-  const chosen = members.find((member) => member.id === value);
-
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger aria-label={label}>
-        <span className={chosen ? undefined : "text-text-faint"}>
-          {chosen?.name ?? t("spaces.process.nobody")}
-        </span>
-      </SelectTrigger>
-      <SelectContent>
-        {members.map((member) => (
-          <SelectItem key={member.id} value={member.id}>
-            {member.name}
-          </SelectItem>
-        ))}
-        <SelectItem value={NOBODY}>{t("spaces.process.nobody")}</SelectItem>
-      </SelectContent>
-    </Select>
   );
 }
 

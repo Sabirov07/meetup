@@ -26,8 +26,6 @@ const spaceSelect = {
   description: true,
   position: true,
   isProcess: true,
-  pmReviewerMemberId: true,
-  ceoMemberId: true,
 } as const;
 
 export async function listSpaces(workspaceId: string): Promise<SpaceSummary[]> {

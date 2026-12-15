@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -16,7 +16,6 @@ import {
   type TaskStatusDef,
 } from "@/shared/domain/types";
 import type { TranslationKey } from "@/shared/i18n";
-import { isProcessStatus } from "@/shared/domain/process";
 import { useT } from "@/frontend/i18n";
 import { useStatusPresentation } from "./status-meta";
 import { toDateInputValue } from "@/frontend/i18n/format";
@@ -116,13 +115,7 @@ export function TaskFormDialog({
   const showSwitch = !editing && Boolean(onDescribeTasks);
   const router = useRouter();
   const t = useT();
-  // The picker offers the workspace's own flow. A process's stages are not
-  // chosen from a list: see the note where the field is drawn.
-  const plainStatuses = useMemo(
-    () => statuses.filter((status) => !isProcessStatus(status.key)),
-    [statuses],
-  );
-  const { all: allStatuses } = useStatusPresentation(statuses, plainStatuses);
+  const { all: allStatuses } = useStatusPresentation(statuses);
   /**
    * Steps typed before the task exists. Kept outside the form: they are a
    * list, not a field, and they are sent only on create.
@@ -154,8 +147,6 @@ export function TaskFormDialog({
 
   // Watched so the "also on it" list can drop whoever becomes the owner.
   const ownerId = useWatch({ control: form.control, name: "ownerMemberId" });
-  const chosenSpaceId = useWatch({ control: form.control, name: "spaceId" });
-  const inProcessSection = spaces.some((space) => space.id === chosenSpaceId && space.isProcess);
 
   // Re-seed whenever the dialog opens, so a reused instance never shows the
   // previous task's values.
@@ -393,36 +384,26 @@ export function TaskFormDialog({
                 </Field>
               )}
 
-              {inProcessSection ? (
-                // A process is not given a status: it starts as a draft and
-                // moves when its reviewers open each gate.
-                <Field label={t("tasks.facet.status")}>
-                  <p className="flex h-8 items-center rounded-md border border-dashed border-line px-2.5 text-xs text-text-muted">
-                    {t(editing ? "process.form.statusLocked" : "process.form.startsAsDraft")}
-                  </p>
-                </Field>
-              ) : (
-                <Field label={t("tasks.facet.status")}>
-                  <Controller
-                    control={form.control}
-                    name="status"
-                    render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {allStatuses.map((s) => (
-                            <SelectItem key={s.key} value={s.key}>
-                              {s.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                  />
-                </Field>
-              )}
+              <Field label={t("tasks.facet.status")}>
+                <Controller
+                  control={form.control}
+                  name="status"
+                  render={({ field }) => (
+                    <Select value={field.value} onValueChange={field.onChange}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {allStatuses.map((s) => (
+                          <SelectItem key={s.key} value={s.key}>
+                            {s.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                />
+              </Field>
 
               <Field label={t("tasks.facet.priority")}>
                 <Controller

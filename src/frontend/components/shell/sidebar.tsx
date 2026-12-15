@@ -192,7 +192,6 @@ export function Sidebar({
             {section.headingKey === "nav.section.tasks" && (
               <SpaceNav
                 spaces={spaces}
-                members={workspace.members}
                 unfiledCount={unfiledCount}
                 collapsed={collapsed}
                 onNavigate={onNavigate}

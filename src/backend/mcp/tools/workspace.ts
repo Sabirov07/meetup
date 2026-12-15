@@ -32,13 +32,15 @@ export function registerWorkspaceTools(server: McpServer) {
     "list_workspaces",
     {
       description:
-        "List workspaces with their members, sections and task statuses. Call first to learn the names other tools accept.",
+        "List workspaces with their members, sections, task statuses and the two people who review process tasks. Call first to learn the names other tools accept.",
     },
     async () => {
       const rows = await db.workspace.findMany({
         select: {
           id: true,
           name: true,
+          pmReviewer: { select: { user: { select: { name: true } } } },
+          ceo: { select: { user: { select: { name: true } } } },
           members: { select: { id: true, jobTitle: true, user: { select: { name: true, email: true } } } },
           spaces: {
             select: {
@@ -47,8 +49,6 @@ export function registerWorkspaceTools(server: McpServer) {
               colorToken: true,
               description: true,
               isProcess: true,
-              pmReviewer: { select: { user: { select: { name: true } } } },
-              ceo: { select: { user: { select: { name: true } } } },
               _count: { select: { tasks: true } },
             },
             orderBy: { position: "asc" },
@@ -62,6 +62,11 @@ export function registerWorkspaceTools(server: McpServer) {
           id: w.id,
           name: w.name,
           counts: w._count,
+          // Who signs off a process task, wherever in the workspace it is filed.
+          processReview: {
+            pmReviewer: w.pmReviewer?.user.name ?? null,
+            ceo: w.ceo?.user.name ?? null,
+          },
           members: w.members.map((m) => ({ id: m.id, name: m.user.name, email: m.user.email, jobTitle: m.jobTitle })),
           sections: w.spaces.map((s) => ({
             id: s.id,
@@ -69,15 +74,8 @@ export function registerWorkspaceTools(server: McpServer) {
             color: s.colorToken,
             description: s.description,
             tasks: s._count.tasks,
-            // A process section: its tasks hold a goal, a flow, screenshots
-            // and review gates, and these two people open the gates.
-            ...(s.isProcess
-              ? {
-                  process: true,
-                  pmReviewer: s.pmReviewer?.user.name ?? null,
-                  ceo: s.ceo?.user.name ?? null,
-                }
-              : {}),
+            // Every task filed here is a process, without its own switch.
+            ...(s.isProcess ? { process: true } : {}),
           })),
           statuses: w.taskStatuses.map((s) => ({
             id: s.id,
@@ -95,7 +93,7 @@ export function registerWorkspaceTools(server: McpServer) {
     "manage_section",
     {
       description:
-        "Create, rename/recolour/describe, or delete a section (a named area of the board such as Front end). Deleting a section never deletes its tasks — they move to No section. A section can be made a process section (process: true): its tasks then show a goal, a flow, steps with screenshots and a review, and move through Draft, Flow review, Building, PM review, CEO review and Done; pmReviewer and ceo name who opens its gates. Those three are an administrator's to set.",
+        "Create, rename/recolour/describe, or delete a section (a named area of the board such as Front end). Deleting a section never deletes its tasks — they move to No section. process: true makes every task filed in the section a process (goal, flow, steps with screenshots, review) without switching each one on; it changes no task's status, and is an administrator's to set. A single task in any section is made a process with update_task process: true.",
       inputSchema: {
         action: z.enum(["create", "update", "delete"]),
         workspace: workspaceArg,
@@ -106,31 +104,17 @@ export function registerWorkspaceTools(server: McpServer) {
         process: z
           .boolean()
           .optional()
-          .describe("Make this a process section, or turn that off. Open tasks become Drafts when it is turned on; tasks in a review stage go back to To do when it is turned off."),
-        pmReviewer: z
-          .string()
-          .optional()
-          .describe('Who reviews this section\'s process tasks by default: member name, email or id; "none" clears.'),
-        ceo: z
-          .string()
-          .optional()
-          .describe('Who gives the final approval on this section\'s process tasks; "none" clears.'),
+          .describe("Make every task in this section a process, or turn that off. No task's status changes either way."),
       },
     },
     async (args) => {
       const ws = await resolveWorkspace(args.workspace);
       const actor = await actorFor(ws.id);
 
-      // Naming who can approve is deciding who can approve.
-      const touchesProcess =
-        args.process !== undefined || args.pmReviewer !== undefined || args.ceo !== undefined;
-      if (touchesProcess && actor.role !== "ADMINISTRATOR") {
-        throw new Error("Only an administrator can make a section a process section or choose its reviewers.");
+      // It changes what every task in the section is, and who may edit them.
+      if (args.process !== undefined && actor.role !== "ADMINISTRATOR") {
+        throw new Error("Only an administrator can make a section a process section.");
       }
-      const reviewer = async (ref: string | undefined) =>
-        ref === undefined ? undefined : ref.toLowerCase() === "none" ? null : (await resolveMember(ws.id, ref)).id;
-      const pmReviewerMemberId = await reviewer(args.pmReviewer);
-      const ceoMemberId = await reviewer(args.ceo);
       // Checked up front: the unique index would refuse it anyway, but with a database error rather than a sentence.
       const assertNameFree = async (name: string, exceptId?: string) => {
         const clash = await db.space.findFirst({
@@ -156,8 +140,6 @@ export function registerWorkspaceTools(server: McpServer) {
             description: args.description || null,
             position: (last?.position ?? 0) + SECTION_POSITION_STEP,
             createdByMemberId: actor.id,
-            pmReviewerMemberId: pmReviewerMemberId ?? null,
-            ceoMemberId: ceoMemberId ?? null,
           },
           select: { id: true, name: true },
         });
@@ -193,8 +175,6 @@ export function registerWorkspaceTools(server: McpServer) {
       if (args.name !== undefined) data.name = args.name;
       if (args.color !== undefined) data.colorToken = args.color;
       if (args.description !== undefined) data.description = args.description || null;
-      if (pmReviewerMemberId !== undefined) data.pmReviewerMemberId = pmReviewerMemberId;
-      if (ceoMemberId !== undefined) data.ceoMemberId = ceoMemberId;
       const wasProcess =
         (await db.space.findUnique({ where: { id: before.id }, select: { isProcess: true } }))?.isProcess ?? false;
       const flagChanged = args.process !== undefined && args.process !== wasProcess;
@@ -203,10 +183,9 @@ export function registerWorkspaceTools(server: McpServer) {
       }
       if (args.name !== undefined) await assertNameFree(args.name, before.id);
       if (Object.keys(data).length > 0) await db.space.update({ where: { id: before.id }, data });
-      // The flag is written together with what it does to the tasks inside.
-      const moved = flagChanged
-        ? await applyProcessFlag({ spaceId: before.id, workspaceId: ws.id, isProcess: args.process! })
-        : null;
+      if (flagChanged) {
+        await applyProcessFlag({ spaceId: before.id, workspaceId: ws.id, isProcess: args.process! });
+      }
       const renamed = args.name !== undefined && args.name !== before.name;
       await logAll(ws.id, actor.id, {}, [
         {
@@ -224,7 +203,52 @@ export function registerWorkspaceTools(server: McpServer) {
       return json({
         changed: true,
         section: args.name ?? before.name,
-        ...(moved ? { process: args.process, tasksWhoseStatusChanged: moved.movedTasks } : {}),
+        ...(flagChanged ? { process: args.process } : {}),
+      });
+    },
+  );
+
+  server.registerTool(
+    "set_process_reviewers",
+    {
+      description:
+        "Choose who signs off process tasks in a workspace: pmReviewer agrees the flow and reviews the build (a task may name its own instead), ceo gives the final approval. One pair for the whole workspace, since a process can sit in any section. An administrator's to set. This names who approves; it approves nothing.",
+      inputSchema: {
+        workspace: workspaceArg,
+        pmReviewer: z.string().optional().describe('Member name, email or id; "none" clears.'),
+        ceo: z.string().optional().describe('Member name, email or id; "none" clears.'),
+      },
+    },
+    async (args) => {
+      const ws = await resolveWorkspace(args.workspace);
+      const actor = await actorFor(ws.id);
+      // Naming who can approve is deciding who can approve.
+      if (actor.role !== "ADMINISTRATOR") {
+        throw new Error("Only an administrator can choose a workspace's process reviewers.");
+      }
+      const reviewer = async (ref: string | undefined) =>
+        ref === undefined ? undefined : ref.toLowerCase() === "none" ? null : await resolveMember(ws.id, ref);
+      const pm = await reviewer(args.pmReviewer);
+      const ceo = await reviewer(args.ceo);
+      if (pm === undefined && ceo === undefined) return json({ changed: false, message: "Nothing to change." });
+
+      const after = await db.workspace.update({
+        where: { id: ws.id },
+        data: {
+          ...(pm !== undefined ? { pmReviewerMemberId: pm?.id ?? null } : {}),
+          ...(ceo !== undefined ? { ceoMemberId: ceo?.id ?? null } : {}),
+        },
+        select: {
+          pmReviewer: { select: { user: { select: { name: true } } } },
+          ceo: { select: { user: { select: { name: true } } } },
+        },
+      });
+      return json({
+        changed: true,
+        as: actor.user.name,
+        workspace: ws.name,
+        pmReviewer: after.pmReviewer?.user.name ?? null,
+        ceo: after.ceo?.user.name ?? null,
       });
     },
   );

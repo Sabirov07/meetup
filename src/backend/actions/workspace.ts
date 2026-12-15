@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/backend/db";
 import {
+  assertMemberInWorkspace,
   requireAdministrator,
   requireSessionForAction,
 } from "@/backend/auth/guards";
@@ -74,6 +75,44 @@ export async function updateMemberProfile(
       }),
     ]);
 
+    refresh();
+    return ok(undefined);
+  });
+}
+
+const reviewersInput = z.object({
+  pmReviewerMemberId: z.string().min(1).nullable().optional(),
+  ceoMemberId: z.string().min(1).nullable().optional(),
+});
+
+/**
+ * Names who reviews the workspace's processes: the PM whose sign-off a
+ * process needs unless its task names another, and the CEO who gives the last
+ * one. Absent keys are left alone.
+ *
+ * An administrator's to set. Naming the person whose approval finishes a
+ * process is deciding who can approve, and a rule anyone could point at
+ * themselves would not be a rule.
+ */
+export async function setProcessReviewers(
+  raw: z.input<typeof reviewersInput>,
+): Promise<ActionResult<undefined>> {
+  return guarded(async () => {
+    const session = await requireAdministrator();
+    const parsed = reviewersInput.safeParse(raw);
+    if (!parsed.success) return fail(await message("errors.generic"));
+
+    const data: { pmReviewerMemberId?: string | null; ceoMemberId?: string | null } = {};
+    for (const key of ["pmReviewerMemberId", "ceoMemberId"] as const) {
+      const memberId = parsed.data[key];
+      if (memberId === undefined) continue;
+      if (memberId) await assertMemberInWorkspace(memberId, session.workspace.id);
+      data[key] = memberId;
+    }
+
+    if (Object.keys(data).length > 0) {
+      await db.workspace.update({ where: { id: session.workspace.id }, data });
+    }
     refresh();
     return ok(undefined);
   });

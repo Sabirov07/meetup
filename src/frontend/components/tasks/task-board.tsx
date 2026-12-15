@@ -23,7 +23,6 @@ import {
   type TaskStatus,
   type TaskView,
 } from "@/shared/domain/types";
-import { STAGE_STATUS, isProcessStatus } from "@/shared/domain/process";
 import { applyFilters } from "@/shared/domain/filters";
 import { sortTasks } from "@/shared/domain/priority";
 import { useT } from "@/frontend/i18n";
@@ -402,8 +401,7 @@ export function StatusColumns({
               <Dot tone={presented.tone} />
               <h2 className="text-[13px] font-medium text-text">{presented.label}</h2>
               <Count className="ml-auto">{items.length}</Count>
-              {/* A process starts as a draft, so that is the one stage with a "+". */}
-              {onAdd && status !== "COMPLETED" && (!isProcessStatus(status) || status === STAGE_STATUS.DRAFT) && (
+              {onAdd && status !== "COMPLETED" && (
                 <Button
                   variant="ghost"
                   size="icon-xs"

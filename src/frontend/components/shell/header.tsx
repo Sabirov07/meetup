@@ -69,18 +69,12 @@ const alertPresentation: Record<
     title: "alerts.transcripts.title",
     detail: "alerts.transcripts.detail",
   },
-  // Both carry their own link: it depends on which task, or which section.
+  // Carries its own link: it depends on which task, or which section.
   processReview: {
     href: "/all-tasks",
     tone: "tone-accent",
     title: "alerts.processReview.title",
     detail: "alerts.processReview.detail",
-  },
-  processChanges: {
-    href: "/all-tasks",
-    tone: "tone-warning",
-    title: "alerts.processChanges.title",
-    detail: "alerts.processChanges.detail",
   },
 };
 

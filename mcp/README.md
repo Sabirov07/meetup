@@ -10,11 +10,11 @@ Everything the app does, Claude can do — 33 tools, one file per area under
 
 | Area | Tools |
 |---|---|
-| Workspace | `list_workspaces` (members, sections, statuses), `manage_section`, `manage_status` |
+| Workspace | `list_workspaces` (members, sections, statuses, process reviewers), `manage_section`, `manage_status`, `set_process_reviewers` |
 | Analysis | `analyze_workspace`, `what_should_i_do_next`, `list_tasks` |
 | Tasks | `get_task`, `create_task`, `update_task`, `delete_task`, `link_tasks` (dependencies) |
 | Steps | `add_steps`, `update_step` (tick, rename, reassign, delete; for a process also who performs it and which flow box it is) |
-| Processes | `create_process` (task, goal, flowchart and linked steps in one call, as a Draft), `attach_step_screenshot` (mock or real, with a caption), `request_review` (flow, PM or CEO) |
+| Processes | `create_process` (task, goal, flowchart and linked steps in one call, in any section), `attach_step_screenshot` (mock or real, with a caption), `request_review` (tells the reviewer it is ready for the next sign-off) |
 | Discussion | `add_comment` (with @mentions), `manage_comment` (edit, delete) |
 | Library | `list_pages`, `get_page`, `create_page`, `update_page`, `delete_page` |
 | Flowcharts | `list_flowcharts`, `get_flowchart`, `create_flowchart`, `edit_flowchart`, `delete_flowchart` |
@@ -26,25 +26,29 @@ to think in pixels.
 
 ### Process tasks
 
-Claude can draft a whole process and keep it up to date as the team comments:
+Any task can be a process, in any section, in any of the workspace's own
+statuses. Claude can draft a whole one and keep it up to date as the team
+comments:
 
-1. `create_process` — title, goal and steps (each with who performs it). It
-   draws the flow left to right, ties each step to its box, files the task in
-   the workspace's process section (creating *Processes* if there is none) and
-   leaves it as a **Draft**.
+1. `create_process` — title, goal and steps (each with who performs it), plus
+   the `section` it belongs in. It draws the flow left to right, ties each
+   step to its box and switches the process blocks on. To turn a task that
+   already exists into a process, `update_task` with `process: true`.
 2. `attach_step_screenshot` — mock screens before the build, real ones after.
    Over stdio the image is a `path` on this machine; over the HTTP connector
    it is `imageBase64`. The type is read from the bytes, never from a name.
-3. `request_review` — hands it to the PM (`flow`, then `pm`) or back to the
-   CEO (`ceo`), and says who it now waits on.
+3. `request_review` — checks the task has what its next sign-off needs
+   (flow → build → result), says what is missing if it does not, and
+   otherwise records the request; with a `note` it also posts in the
+   discussion, mentioning the reviewer.
 4. `get_task` — returns the goal, the flow, every step with its screenshots,
-   who approved what, and what the task still needs before each review.
+   which sign-offs were given and by whom, and what the next one still needs.
 
-**Approval stays human.** There is no tool that approves, and `update_task`
-refuses to change the status of a process. The connector acts as the
-configured member and is held to that member's role: it can change a process
-only if they are its author or PM reviewer, and editing a flow that was
-already agreed sends the task back to flow review, exactly as in the app.
+**Sign-offs stay human.** There is no tool that gives one. The connector acts
+as the configured member and is held to that member's role: it can change a
+process only if they are its assignee or PM reviewer, and editing a flow
+clears the sign-offs already given, exactly as in the app. A process's status
+is set like any other task's — `update_task status`.
 
 Left in the app on purpose: team membership and invites, creating a Google
 Meet (needs your own Google sign-in), and analysing a transcript into

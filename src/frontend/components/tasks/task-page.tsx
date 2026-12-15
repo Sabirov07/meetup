@@ -25,7 +25,6 @@ import { TaskFormDialog } from "./task-form-dialog";
 import { TaskTable } from "./task-table";
 import { TaskToolbar } from "./task-toolbar";
 import { useTasks } from "./task-store";
-import { StatusScopeProvider, type StatusScope } from "./status-meta";
 
 /**
  * Shared layout for the three task surfaces (mine, theirs, everyone).
@@ -115,15 +114,7 @@ export function TaskPage({
   );
   const isFiltered = matching.length !== scoped.length;
 
-  // Which of the workspace's two flows this page lists: see `StatusScope`.
-  const statusScope: StatusScope = space?.isProcess
-    ? "process"
-    : spaceFilter !== undefined
-      ? "plain"
-      : "mixed";
-
   return (
-    <StatusScopeProvider value={statusScope}>
     <TaskDndProvider>
       <div className="mx-auto flex w-full max-w-[100rem] flex-col gap-4 px-3 py-4 sm:px-4 lg:px-6">
         <header className="flex flex-wrap items-end justify-between gap-3">
@@ -166,7 +157,7 @@ export function TaskPage({
             <Button
               variant="primary"
               size="lg"
-              onClick={() => setNewTask(space?.isProcess ? {} : { status: "TODO" })}
+              onClick={() => setNewTask({ status: "TODO" })}
             >
               <Plus className="h-3.5 w-3.5" />
               {t("header.newTask")}
@@ -220,7 +211,6 @@ export function TaskPage({
         onDescribeTasks={createActions?.describeTasks}
       />
     </TaskDndProvider>
-    </StatusScopeProvider>
   );
 }
 

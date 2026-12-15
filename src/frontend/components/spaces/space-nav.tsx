@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { ChevronRight, Ellipsis, FolderOpen, Pencil, Plus, Trash2, Workflow } from "lucide-react";
-import { NO_SPACE, type MemberSummary, type SpaceSummary } from "@/shared/domain/types";
+import { NO_SPACE, type SpaceSummary } from "@/shared/domain/types";
 import { useI18n } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Button } from "@/frontend/components/ui/button";
@@ -28,14 +28,11 @@ import { spaceDot } from "./space-color";
  */
 export function SpaceNav({
   spaces,
-  members,
   unfiledCount,
   collapsed,
   onNavigate,
 }: {
   spaces: SpaceSummary[];
-  /** The workspace's people, for choosing a process section's reviewers. */
-  members: MemberSummary[];
   /** Open tasks with no section, which is what makes that row worth drawing. */
   unfiledCount: number;
   collapsed: boolean;
@@ -197,12 +194,11 @@ export function SpaceNav({
         </ul>
       )}
 
-      <SpaceDialog open={creating} onOpenChange={setCreating} members={members} />
+      <SpaceDialog open={creating} onOpenChange={setCreating} />
       <SpaceDialog
         open={editing !== null}
         onOpenChange={(value) => !value && setEditing(null)}
         space={editing}
-        members={members}
       />
       <DeleteSpaceDialog
         open={deleting !== null}

@@ -25,8 +25,8 @@ import type { TaskView } from "@/shared/domain/types";
 import { fail, guarded, ok, type ActionResult } from "./shared";
 
 /**
- * Writes for the process half of a task: its review gates, its flow, and the
- * screenshots on its steps.
+ * Writes for the process half of a task: its review sign-offs, its flow, and
+ * the screenshots on its steps.
  *
  * The rules themselves live in `backend/process`, shared with the MCP tools;
  * these actions are the session, the language and the reply. Like every task
@@ -78,7 +78,7 @@ const actionInput = z.object({
   comment: z.string().max(4000).nullable().optional(),
 });
 
-/** One move through a process's review: a request, an approval or a send-back. */
+/** One move in a process's review: a sign-off given, or the latest one taken back. */
 export async function runProcessAction(
   raw: z.input<typeof actionInput>,
 ): Promise<ActionResult<TaskView>> {
@@ -94,7 +94,7 @@ export async function runProcessAction(
       action: parsed.data.action,
       comment: parsed.data.comment,
       pageLabels:
-        parsed.data.action === "APPROVE_CEO"
+        parsed.data.action === "APPROVE_RESULT"
           ? await pageLabels(parsed.data.taskId, session.workspace.id, session.member.name)
           : undefined,
     });

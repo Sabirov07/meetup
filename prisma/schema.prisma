@@ -298,7 +298,15 @@ model Workspace {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  members         WorkspaceMember[]
+  /// Who reviews a process unless the task names someone else, and who gives
+  /// the approval that finishes one. Set once for the workspace: a process can
+  /// be any task in any section, so its reviewers cannot hang off a section.
+  pmReviewerMemberId String?
+  ceoMemberId        String?
+
+  members         WorkspaceMember[]      @relation("WorkspaceMembers")
+  pmReviewer      WorkspaceMember?       @relation("WorkspacePmReviewer", fields: [pmReviewerMemberId], references: [id], onDelete: SetNull)
+  ceo             WorkspaceMember?       @relation("WorkspaceCeo", fields: [ceoMemberId], references: [id], onDelete: SetNull)
   tasks           Task[]
   meetings        Meeting[]
   activity        ActivityEvent[]
@@ -325,33 +333,35 @@ model WorkspaceMember {
   jobTitle    String?
   createdAt   DateTime      @default(now())
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation("WorkspaceMembers", fields: [workspaceId], references: [id], onDelete: Cascade)
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  ownedTasks           Task[]               @relation("TaskOwner")
-  createdTasks         Task[]               @relation("TaskCreator")
-  taskAssignments      TaskAssignee[]
-  assignedSubtasks     Subtask[]            @relation("SubtaskAssignee")
-  uploads              Attachment[]
-  authoredKnowledge    KnowledgeDoc[]       @relation("KnowledgeAuthor")
-  editedKnowledge      KnowledgeDoc[]       @relation("KnowledgeEditor")
-  authoredFlowcharts   Flowchart[]          @relation("FlowchartAuthor")
-  editedFlowcharts     Flowchart[]          @relation("FlowchartEditor")
-  createdMeetings      Meeting[]            @relation("MeetingCreator")
-  meetingParticipation MeetingParticipant[]
-  activity             ActivityEvent[]
-  comments             TaskComment[]
-  notifications        Notification[]
-  proposalsOwned       TaskProposal[]       @relation("ProposalSuggestedOwner")
-  proposalsReviewed    TaskProposal[]       @relation("ProposalReviewer")
-  sentInvites          WorkspaceInvite[]    @relation("InviteAuthor")
-  createdSpaces        Space[]              @relation("SpaceCreator")
-  pmReviewerOfSpaces   Space[]              @relation("SpacePmReviewer")
-  ceoOfSpaces          Space[]              @relation("SpaceCeo")
-  pmReviewerOfTasks    Task[]               @relation("TaskPmReviewer")
-  flowApprovals        Task[]               @relation("TaskFlowApprover")
-  pmApprovals          Task[]               @relation("TaskPmApprover")
-  ceoApprovals         Task[]               @relation("TaskCeoApprover")
+  pmReviewerOfWorkspaces Workspace[]          @relation("WorkspacePmReviewer")
+  ceoOfWorkspaces        Workspace[]          @relation("WorkspaceCeo")
+  ownedTasks             Task[]               @relation("TaskOwner")
+  createdTasks           Task[]               @relation("TaskCreator")
+  taskAssignments        TaskAssignee[]
+  assignedSubtasks       Subtask[]            @relation("SubtaskAssignee")
+  uploads                Attachment[]
+  authoredKnowledge      KnowledgeDoc[]       @relation("KnowledgeAuthor")
+  editedKnowledge        KnowledgeDoc[]       @relation("KnowledgeEditor")
+  authoredFlowcharts     Flowchart[]          @relation("FlowchartAuthor")
+  editedFlowcharts       Flowchart[]          @relation("FlowchartEditor")
+  createdMeetings        Meeting[]            @relation("MeetingCreator")
+  meetingParticipation   MeetingParticipant[]
+  activity               ActivityEvent[]
+  comments               TaskComment[]
+  notifications          Notification[]
+  proposalsOwned         TaskProposal[]       @relation("ProposalSuggestedOwner")
+  proposalsReviewed      TaskProposal[]       @relation("ProposalReviewer")
+  sentInvites            WorkspaceInvite[]    @relation("InviteAuthor")
+  createdSpaces          Space[]              @relation("SpaceCreator")
+  pmReviewerOfSpaces     Space[]              @relation("SpacePmReviewer")
+  ceoOfSpaces            Space[]              @relation("SpaceCeo")
+  pmReviewerOfTasks      Task[]               @relation("TaskPmReviewer")
+  flowApprovals          Task[]               @relation("TaskFlowApprover")
+  pmApprovals            Task[]               @relation("TaskPmApprover")
+  ceoApprovals           Task[]               @relation("TaskCeoApprover")
 
   @@unique([workspaceId, userId])
   @@index([workspaceId])
@@ -426,14 +436,14 @@ model Space {
   /// between two others without renumbering the rest.
   position    Float   @default(0)
 
-  /// A process section: its tasks show the Goal, Flow, Steps-with-screenshots
-  /// and Review blocks, and move through the six process statuses instead of
-  /// the workspace's own. A flag on the section rather than on the task, so
-  /// turning the blocks on somewhere else is one switch and no task moves.
+  /// A process section: every task filed here shows the process blocks, as if
+  /// each had `Task.isProcess` set. A shortcut for a section that holds
+  /// nothing but processes; any task anywhere can be one on its own.
   isProcess          Boolean @default(false)
-  /// Who reviews a process filed here unless the task names someone else.
+  /// No longer read. The reviewers moved to the workspace when a process
+  /// stopped needing a section of its own; these stay so the deployment
+  /// before that keeps working, and are dropped in a later migration.
   pmReviewerMemberId String?
-  /// Who gives the final approval that makes a process Done.
   ceoMemberId        String?
 
   createdByMemberId String?
@@ -708,22 +718,26 @@ model Task {
   /// Explicit user ordering, used only while sort mode is MANUAL.
   manualOrder Float?
 
-  // -- Process blocks. Shown only while the task sits in a process section
-  // (`Space.isProcess`); kept on every task so moving one in or out of such a
-  // section never loses what was written.
+  // -- Process blocks: goal, flow, steps with screenshots, and review. Shown
+  // when the task is a process — by its own switch below, or because its
+  // section is a process section. Kept on every task, so switching one off
+  // never loses what was written.
+
+  /// This task is a process. Its status is still an ordinary one: review is a
+  /// set of sign-offs beside the status, not a second set of statuses.
+  isProcess Boolean @default(false)
 
   /// Two or three lines: what this process solves, and why.
   goal               String?
   /// The flowchart drawn inside the task. The chart stays an ordinary
   /// flowchart in the library, so it is edited on the same canvas.
   flowchartId        String?
-  /// The one PM who reviews this process. Copied from the section when the
-  /// task is filed there, so changing the section's default later does not
-  /// quietly reassign reviews already under way.
+  /// The one PM who reviews this process, when it is not the workspace's.
   pmReviewerMemberId String?
 
-  /// The three gates, each a who and a when. Cleared when the process goes
-  /// back to an earlier stage: an approval is for the version it was given to.
+  /// The three sign-offs, each a who and a when: the flow agreed, the build
+  /// reviewed, the result approved. Cleared when the flow changes: an approval
+  /// is for the version it was given to.
   flowApprovedByMemberId String?
   flowApprovedAt         DateTime?
   pmApprovedByMemberId   String?
@@ -796,10 +810,7 @@ model TaskAssignee {
 /// One stage a task can be in, per workspace.
 ///
 /// The four built-ins are rows too, so they can be reordered alongside the
-/// custom ones. So are the five process stages (`PROCESS_*`, see
-/// shared/domain/process.ts), written the first time a workspace gets a
-/// process section: they are built-in as well, and shown only where process
-/// tasks are. A built-in has no label of its own — the UI translates its
+/// custom ones. A built-in has no label of its own — the UI translates its
 /// key — and cannot be deleted. Deleting a custom status moves its tasks back
 /// to TODO; nothing is lost with the column.
 model TaskStatusDefinition {

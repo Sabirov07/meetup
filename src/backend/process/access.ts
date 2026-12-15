@@ -3,10 +3,10 @@ import type { TranslationKey, Vars } from "@/shared/i18n";
 import { parseFlowchartDocument, type FlowchartDocument } from "@/shared/domain/flowchart";
 import {
   processRole,
-  stageOf,
+  stepsWithoutRealScreenshot,
   type ProcessParties,
   type ProcessRole,
-  type ProcessStage,
+  type ReviewState,
   type ScreenshotKind,
   type StepActor,
 } from "@/shared/domain/process";
@@ -17,7 +17,9 @@ import {
  * Everyone in a workspace can open any task, and for ordinary tasks everyone
  * can change one too. A process is different on purpose: its goal, flow, steps
  * and screenshots are what gets reviewed, so they belong to the person
- * building it and the PM reviewing it. Everybody else reads and comments.
+ * building it and the PM reviewing it. Everybody else reads and comments —
+ * and can still move it between statuses, which is not part of what is
+ * reviewed.
  *
  * The app's actions and the MCP tools both come through here, so the
  * connector cannot do as the configured member what that member could not do
@@ -44,6 +46,8 @@ const processTaskSelect = {
   workspaceId: true,
   title: true,
   status: true,
+  isProcess: true,
+  workspace: { select: { pmReviewerMemberId: true, ceoMemberId: true } },
   goal: true,
   flowchartId: true,
   ownerMemberId: true,
@@ -53,9 +57,7 @@ const processTaskSelect = {
   pmApprovedAt: true,
   ceoApprovedAt: true,
   knowledgeDocId: true,
-  space: {
-    select: { id: true, name: true, isProcess: true, pmReviewerMemberId: true, ceoMemberId: true },
-  },
+  space: { select: { id: true, name: true, isProcess: true } },
   flowchart: { select: { id: true, title: true, document: true } },
   subtasks: {
     select: {
@@ -87,13 +89,7 @@ export type ProcessTask = {
   pmApprovedAt: Date | null;
   ceoApprovedAt: Date | null;
   knowledgeDocId: string | null;
-  space: {
-    id: string;
-    name: string;
-    isProcess: boolean;
-    pmReviewerMemberId: string | null;
-    ceoMemberId: string | null;
-  } | null;
+  space: { id: string; name: string; isProcess: boolean } | null;
   flowchart: { id: string; title: string; document: FlowchartDocument } | null;
   subtasks: {
     id: string;
@@ -109,11 +105,13 @@ export type ProcessTask = {
       attachmentId: string;
     }[];
   }[];
-  /** True while the task is filed in a process section. */
+  /** True when the task is a process, by its own switch or its section's. */
   isProcess: boolean;
-  /** Where it stands, or null when its status is not a process stage. */
-  stage: ProcessStage | null;
+  /** The task's own switch, whatever its section says. */
+  ownSwitch: boolean;
   parties: ProcessParties;
+  /** Where its review stands, as the sign-off rules read it. */
+  review: ReviewState;
 };
 
 /**
@@ -132,19 +130,35 @@ export async function loadProcessTask(
   });
   if (!row) return null;
 
-  const isProcess = row.space?.isProcess ?? false;
+  const { workspace, ...task } = row;
+  const flowchart = task.flowchart
+    ? { ...task.flowchart, document: parseFlowchartDocument(task.flowchart.document) }
+    : null;
+  const parties: ProcessParties = {
+    ownerId: task.ownerMemberId,
+    creatorId: task.creatorMemberId,
+    pmReviewerId: task.pmReviewerMemberId ?? workspace.pmReviewerMemberId,
+    ceoId: workspace.ceoMemberId,
+  };
+
   return {
-    ...row,
-    flowchart: row.flowchart
-      ? { ...row.flowchart, document: parseFlowchartDocument(row.flowchart.document) }
-      : null,
-    isProcess,
-    stage: isProcess ? stageOf(row.status) : null,
-    parties: {
-      ownerId: row.ownerMemberId,
-      creatorId: row.creatorMemberId,
-      pmReviewerId: row.pmReviewerMemberId ?? row.space?.pmReviewerMemberId ?? null,
-      ceoId: row.space?.ceoMemberId ?? null,
+    ...task,
+    flowchart,
+    isProcess: task.isProcess || (task.space?.isProcess ?? false),
+    ownSwitch: task.isProcess,
+    parties,
+    review: {
+      given: {
+        FLOW: task.flowApprovedAt !== null,
+        BUILD: task.pmApprovedAt !== null,
+        RESULT: task.ceoApprovedAt !== null,
+      },
+      goal: task.goal,
+      hasFlow: (flowchart?.document.nodes.length ?? 0) > 0,
+      stepCount: task.subtasks.length,
+      stepsWithoutReal: stepsWithoutRealScreenshot(task.subtasks).length,
+      hasPm: parties.pmReviewerId !== null,
+      hasCeo: parties.ceoId !== null,
     },
   };
 }

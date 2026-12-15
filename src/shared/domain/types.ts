@@ -166,7 +166,7 @@ export type SpaceRef = {
   id: string;
   name: string;
   colorToken: string;
-  /** A process section: its tasks show the process blocks and review gates. */
+  /** A process section: every task filed here shows the process blocks. */
   isProcess: boolean;
 };
 
@@ -174,9 +174,6 @@ export type SpaceRef = {
 export type SpaceSummary = SpaceRef & {
   description: string | null;
   position: number;
-  /** For a process section: who reviews its tasks by default, and who signs off. */
-  pmReviewerMemberId: string | null;
-  ceoMemberId: string | null;
   /** Not-completed tasks filed here. */
   openTasks: number;
   totalTasks: number;
@@ -236,18 +233,24 @@ export type ProcessApproval = {
 };
 
 /**
- * The process half of a task, present only while it sits in a process
- * section. See `shared/domain/process.ts` for the rules it is read by.
+ * The process half of a task, present only while the task is a process — by
+ * its own switch, or because its section is a process section. See
+ * `shared/domain/process.ts` for the rules it is read by.
  */
 export type ProcessView = {
+  /**
+   * True when the task is a process because of where it is filed. Then its
+   * own switch cannot turn the blocks off: the section's does.
+   */
+  bySection: boolean;
   goal: string | null;
   /** The flowchart drawn inside the task, whole: a chart is a few boxes. */
   flow: { id: string; title: string; document: FlowchartDocument } | null;
-  /** The one PM reviewer: the task's own, else the section's default. */
+  /** The one PM reviewer: the task's own, else the workspace's. */
   pmReviewer: MemberSummary | null;
   /** True when that reviewer was chosen on the task, not inherited. */
   pmReviewerIsOwn: boolean;
-  /** Who gives the final approval, set on the section. */
+  /** Who gives the final approval, set for the workspace. */
   ceo: MemberSummary | null;
   flowApproval: ProcessApproval | null;
   pmApproval: ProcessApproval | null;
@@ -290,15 +293,8 @@ export type TaskView = {
   dependents: TaskDependencyRef[];
   /** The task's checklist, in the order it is worked down. */
   subtasks: SubtaskRef[];
-  /** Goal, flow and review — null unless the task is filed in a process section. */
+  /** Goal, flow and review — null unless the task is a process. */
   process: ProcessView | null;
-  /**
-   * Carries a goal or a flow while filed outside a process section: all the
-   * makings of a process, hidden for want of the section's switch. What lets
-   * the task say so, and offer the switch, instead of looking like nothing
-   * was written.
-   */
-  dormantProcess: boolean;
   commentCount: number;
   createdAt: string;
   updatedAt: string;
@@ -505,6 +501,10 @@ export type WorkspaceSummary = {
   name: string;
   slug: string;
   members: MemberSummary[];
+  /** Who reviews a process unless its task names someone else. */
+  pmReviewerMemberId: string | null;
+  /** Who gives the approval that finishes a process. */
+  ceoMemberId: string | null;
 };
 
 /**

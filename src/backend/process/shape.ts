@@ -34,14 +34,12 @@ export type MemberRow = {
   user: { id: string; name: string; email: string; accentToken: string };
 };
 
-/** A task's section, with the two reviewers a process section names. */
+/** A task's section, with whether it makes every task in it a process. */
 export const taskSpaceSelect = {
   id: true,
   name: true,
   colorToken: true,
   isProcess: true,
-  pmReviewer: { select: memberSelect },
-  ceo: { select: memberSelect },
 } as const;
 
 export type TaskSpaceRow = {
@@ -49,8 +47,6 @@ export type TaskSpaceRow = {
   name: string;
   colorToken: string;
   isProcess: boolean;
-  pmReviewer: MemberRow | null;
-  ceo: MemberRow | null;
 };
 
 export const subtaskSelect = {
@@ -92,6 +88,11 @@ export type SubtaskRow = {
 
 /** Spread into a task select beside the fields every task has. */
 export const processFields = {
+  isProcess: true,
+  // The reviewers are the workspace's, since a process can sit anywhere in it.
+  workspace: {
+    select: { pmReviewer: { select: memberSelect }, ceo: { select: memberSelect } },
+  },
   goal: true,
   knowledgeDocId: true,
   flowchart: { select: { id: true, title: true, document: true } },
@@ -105,6 +106,8 @@ export const processFields = {
 } as const;
 
 export type ProcessRow = {
+  isProcess: boolean;
+  workspace: { pmReviewer: MemberRow | null; ceo: MemberRow | null };
   goal: string | null;
   knowledgeDocId: string | null;
   flowchart: { id: string; title: string; document: unknown } | null;
@@ -150,21 +153,18 @@ function approval(at: Date | null, by: MemberRow | null, toMember: ToMember): Pr
   return at ? { by: by ? toMember(by) : null, at: at.toISOString() } : null;
 }
 
-/** True when a task has process content that its section keeps hidden. */
-export function isDormantProcess(row: ProcessRow, space: TaskSpaceRow | null): boolean {
-  return !space?.isProcess && Boolean(row.goal?.trim() || row.flowchart);
-}
-
-/** Null for a task outside a process section: its blocks are hidden there. */
+/** Null for a task that is not a process: its blocks are hidden. */
 export function toProcessView(
   row: ProcessRow,
   space: TaskSpaceRow | null,
   toMember: ToMember,
 ): ProcessView | null {
-  if (!space?.isProcess) return null;
+  const bySection = space?.isProcess ?? false;
+  if (!row.isProcess && !bySection) return null;
 
-  const reviewer = row.pmReviewer ?? space.pmReviewer;
+  const reviewer = row.pmReviewer ?? row.workspace.pmReviewer;
   return {
+    bySection,
     goal: row.goal,
     flow: row.flowchart
       ? {
@@ -175,7 +175,7 @@ export function toProcessView(
       : null,
     pmReviewer: reviewer ? toMember(reviewer) : null,
     pmReviewerIsOwn: row.pmReviewer !== null,
-    ceo: space.ceo ? toMember(space.ceo) : null,
+    ceo: row.workspace.ceo ? toMember(row.workspace.ceo) : null,
     flowApproval: approval(row.flowApprovedAt, row.flowApprovedBy, toMember),
     pmApproval: approval(row.pmApprovedAt, row.pmApprovedBy, toMember),
     ceoApproval: approval(row.ceoApprovedAt, row.ceoApprovedBy, toMember),

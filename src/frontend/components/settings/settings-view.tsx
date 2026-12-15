@@ -19,6 +19,7 @@ import { setDefaultSort } from "@/backend/actions/preferences";
 import {
   disconnectGoogleAccount,
   renameWorkspace,
+  setProcessReviewers,
   updateMemberProfile,
 } from "@/backend/actions/workspace";
 import {
@@ -137,6 +138,35 @@ export function SettingsView({
           >
             {t("common.save")}
           </Button>
+        </div>
+        {!isAdmin && (
+          <p className="text-2xs text-text-faint">{t("settings.workspace.adminOnly")}</p>
+        )}
+      </Section>
+
+      {/* Who signs a process off. One pair for the workspace, because a
+          process can sit in any section of it. */}
+      <Section
+        title={t("settings.review.title")}
+        description={t("settings.review.description")}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <ReviewerField
+            label={t("process.pmReviewer")}
+            hint={t("settings.review.pmHint")}
+            members={workspace.members}
+            value={workspace.pmReviewerMemberId}
+            disabled={!isAdmin}
+            onChange={(pmReviewerMemberId) => setProcessReviewers({ pmReviewerMemberId })}
+          />
+          <ReviewerField
+            label={t("process.ceo")}
+            hint={t("settings.review.ceoHint")}
+            members={workspace.members}
+            value={workspace.ceoMemberId}
+            disabled={!isAdmin}
+            onChange={(ceoMemberId) => setProcessReviewers({ ceoMemberId })}
+          />
         </div>
         {!isAdmin && (
           <p className="text-2xs text-text-faint">{t("settings.workspace.adminOnly")}</p>
@@ -435,6 +465,64 @@ export function SettingsView({
         <p className="text-2xs text-text-faint">{t("settings.preferences.orderingNote")}</p>
       </Section>
     </div>
+  );
+}
+
+const NOBODY = "__nobody__";
+
+/** One of the two people who sign a process off, chosen from the workspace. */
+function ReviewerField({
+  label,
+  hint,
+  members,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  members: MemberSummary[];
+  value: string | null;
+  disabled: boolean;
+  onChange: (memberId: string | null) => ReturnType<typeof setProcessReviewers>;
+}) {
+  const t = useT();
+  const [saving, startSaving] = useTransition();
+  const chosen = members.find((person) => person.id === value) ?? null;
+
+  return (
+    <Field label={label}>
+      <Select
+        value={value ?? NOBODY}
+        disabled={disabled || saving}
+        onValueChange={(next) =>
+          startSaving(async () => {
+            // The action refreshes the page, which is what moves the value.
+            const result = await onChange(next === NOBODY ? null : next);
+            if (result.ok) toast.success(t("settings.review.saved"));
+            else toast.error(t("settings.review.saveFailed"), { description: result.error });
+          })
+        }
+      >
+        <SelectTrigger aria-label={label}>
+          <span className="flex min-w-0 items-center gap-1.5">
+            {chosen && <Avatar member={chosen} size="xs" />}
+            <span className={cn("truncate", !chosen && "text-text-faint")}>
+              {chosen?.name ?? t("process.reviewer.unset")}
+            </span>
+          </span>
+        </SelectTrigger>
+        <SelectContent>
+          {members.map((person) => (
+            <SelectItem key={person.id} value={person.id}>
+              {person.name}
+            </SelectItem>
+          ))}
+          <SelectItem value={NOBODY}>{t("process.reviewer.unset")}</SelectItem>
+        </SelectContent>
+      </Select>
+      <p className="text-2xs leading-4 text-text-faint">{hint}</p>
+    </Field>
   );
 }
 

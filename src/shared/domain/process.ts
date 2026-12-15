@@ -1,85 +1,37 @@
 import type { FlowchartDocument } from "./flowchart";
-import type { TaskStatus } from "./types";
 
 /**
  * A process task: one that holds its goal, its flow, its steps with
  * screenshots and its review on one page.
  *
- * Whether a task is one is decided by where it is filed — `Space.isProcess` —
- * not by anything on the task, so the blocks can be switched on for another
- * section without touching a single row.
+ * Any task can be one, in any section — by its own switch (`Task.isProcess`),
+ * or because its whole section is a process section. Being a process changes
+ * what the task shows, not how it moves: its status is still one of the
+ * workspace's own statuses, set by hand like any other task's.
  *
- * Such a task does not use the workspace's own statuses. It moves through six
- * stages in a fixed order, and three of the moves are gates only one named
- * person can open:
+ * Review sits beside the status rather than in it. It is three sign-offs,
+ * given in order, each by one named person:
  *
- *   Draft → Flow review → Building → PM review → CEO review → Done
+ *   the flow is agreed (PM) → the build is reviewed (PM) → the result is
+ *   approved (CEO)
  *
- * The rules live here, free of any database import, so the drawer can decide
- * which buttons to show from exactly the code the server uses to decide
- * whether to obey them.
+ * The rules live here, free of any database import, so the task page can
+ * decide which buttons to show from exactly the code the server uses to
+ * decide whether to obey them.
  */
-
-export const PROCESS_STAGES = [
-  "DRAFT",
-  "FLOW_REVIEW",
-  "BUILDING",
-  "PM_REVIEW",
-  "CEO_REVIEW",
-  "DONE",
-] as const;
-export type ProcessStage = (typeof PROCESS_STAGES)[number];
 
 /**
- * What `Task.status` stores for each stage.
- *
- * Done is the workspace's own COMPLETED rather than a sixth key: COMPLETED is
- * the one status the rest of the app understands — it hides work from open
- * lists, stamps `completedAt`, stops a task counting as overdue — and a
- * finished process is finished in all of those senses.
+ * The status keys of an earlier design, in which a process moved through five
+ * statuses of its own. They are retired — the migration that removed them
+ * moved every task off them — but a key can outlive its meaning in a stale
+ * browser tab or an old connector call, so the app still knows one when it
+ * sees one and refuses it.
  */
-export const STAGE_STATUS: Record<ProcessStage, TaskStatus> = {
-  DRAFT: "PROCESS_DRAFT",
-  FLOW_REVIEW: "PROCESS_FLOW_REVIEW",
-  BUILDING: "PROCESS_BUILDING",
-  PM_REVIEW: "PROCESS_PM_REVIEW",
-  CEO_REVIEW: "PROCESS_CEO_REVIEW",
-  DONE: "COMPLETED",
-};
+export const RETIRED_PROCESS_STATUS_PREFIX = "PROCESS_";
 
-/** The status keys of a process, in the order its board shows them. */
-export const PROCESS_STATUS_ORDER: TaskStatus[] = PROCESS_STAGES.map((stage) => STAGE_STATUS[stage]);
-
-export const PROCESS_STATUS_PREFIX = "PROCESS_";
-
-/** True for the five keys only a process task may carry. COMPLETED is shared. */
-export function isProcessStatus(key: string): boolean {
-  return key.startsWith(PROCESS_STATUS_PREFIX);
+export function isRetiredProcessStatus(key: string): boolean {
+  return key.startsWith(RETIRED_PROCESS_STATUS_PREFIX);
 }
-
-/** The stage a status key stands for, or null for a status of the ordinary flow. */
-export function stageOf(status: TaskStatus): ProcessStage | null {
-  return PROCESS_STAGES.find((stage) => STAGE_STATUS[stage] === status) ?? null;
-}
-
-/** The five rows written into a workspace's statuses, with their colours. */
-export const PROCESS_STATUS_DEFAULTS: { key: TaskStatus; stage: ProcessStage; tone: string }[] = [
-  { key: STAGE_STATUS.DRAFT, stage: "DRAFT", tone: "neutral" },
-  { key: STAGE_STATUS.FLOW_REVIEW, stage: "FLOW_REVIEW", tone: "info" },
-  { key: STAGE_STATUS.BUILDING, stage: "BUILDING", tone: "accent" },
-  { key: STAGE_STATUS.PM_REVIEW, stage: "PM_REVIEW", tone: "warning" },
-  { key: STAGE_STATUS.CEO_REVIEW, stage: "CEO_REVIEW", tone: "warning" },
-];
-
-/** English names, for the activity feed and the connector. The UI translates. */
-export const STAGE_NAME: Record<ProcessStage, string> = {
-  DRAFT: "Draft",
-  FLOW_REVIEW: "Flow review",
-  BUILDING: "Building",
-  PM_REVIEW: "PM review",
-  CEO_REVIEW: "CEO review",
-  DONE: "Done",
-};
 
 // ---------------------------------------------------------------------------
 // Steps
@@ -104,9 +56,9 @@ export const GOAL_MAX = 1_000;
 export type ProcessParties = {
   ownerId: string | null;
   creatorId: string | null;
-  /** The task's PM reviewer, or the section's when the task names none. */
+  /** The task's PM reviewer, or the workspace's when the task names none. */
   pmReviewerId: string | null;
-  /** The section's CEO reviewer. */
+  /** The workspace's CEO reviewer. */
   ceoId: string | null;
 };
 
@@ -138,125 +90,159 @@ export function processRole(parties: ProcessParties, memberId: string): ProcessR
   };
 }
 
+// ---------------------------------------------------------------------------
+// Review: three sign-offs, in order
+// ---------------------------------------------------------------------------
+
+export const SIGN_OFFS = ["FLOW", "BUILD", "RESULT"] as const;
+export type SignOff = (typeof SIGN_OFFS)[number];
+
+/** Whose sign-off each one is. */
+export const SIGN_OFF_HOLDER: Record<SignOff, "pm" | "ceo"> = {
+  FLOW: "pm",
+  BUILD: "pm",
+  RESULT: "ceo",
+};
+
+/** English names, for the activity feed and the connector. The UI translates. */
+export const SIGN_OFF_NAME: Record<SignOff, string> = {
+  FLOW: "flow",
+  BUILD: "build",
+  RESULT: "result",
+};
+
+/** Everything the review rules read about a task. */
+export type ReviewState = {
+  /** Which sign-offs have been given. */
+  given: Record<SignOff, boolean>;
+  goal: string | null;
+  hasFlow: boolean;
+  stepCount: number;
+  /** Steps that have no real screenshot yet. */
+  stepsWithoutReal: number;
+  hasPm: boolean;
+  hasCeo: boolean;
+};
+
 /**
- * Every move a process can make.
- *
- * REQUEST_* hand the task to a reviewer and are the author's (or the PM's) to
- * make. APPROVE_* and CHANGES_* belong to the one reviewer whose gate it is.
- * REOPEN is "the flow changed": it sends a process that was already agreed —
- * mid-build, or long since done — back to be agreed again.
+ * The review state of a task as it is held in memory once read: by the task
+ * page, and by the connector. The server's own copy is built from the row, in
+ * `loadProcessTask`; the two must agree, which is why this is here and not
+ * written out where it is used.
  */
-export const PROCESS_ACTIONS = [
-  "REQUEST_FLOW",
-  "APPROVE_FLOW",
-  "REQUEST_PM",
-  "APPROVE_PM",
-  "CHANGES_PM",
-  "REQUEST_CEO",
-  "APPROVE_CEO",
-  "CHANGES_CEO",
-  "REOPEN",
-] as const;
+export function reviewStateOf(
+  process: {
+    goal: string | null;
+    flow: { document: FlowchartDocument } | null;
+    pmReviewer: unknown;
+    ceo: unknown;
+    flowApproval: unknown;
+    pmApproval: unknown;
+    ceoApproval: unknown;
+  },
+  steps: readonly { screenshots: { kind: ScreenshotKind }[] }[],
+): ReviewState {
+  return {
+    given: {
+      FLOW: process.flowApproval !== null,
+      BUILD: process.pmApproval !== null,
+      RESULT: process.ceoApproval !== null,
+    },
+    goal: process.goal,
+    hasFlow: (process.flow?.document.nodes.length ?? 0) > 0,
+    stepCount: steps.length,
+    stepsWithoutReal: stepsWithoutRealScreenshot(steps).length,
+    hasPm: process.pmReviewer !== null,
+    hasCeo: process.ceo !== null,
+  };
+}
+
+/** The sign-off the review is waiting on now, or null once all three are given. */
+export function nextSignOff(state: ReviewState): SignOff | null {
+  return SIGN_OFFS.find((signOff) => !state.given[signOff]) ?? null;
+}
+
+/** The sign-off given most recently — the only one that can be withdrawn. */
+export function latestSignOff(state: ReviewState): SignOff | null {
+  return [...SIGN_OFFS].reverse().find((signOff) => state.given[signOff]) ?? null;
+}
+
+export type ReviewGap = "goal" | "flow" | "steps" | "realScreenshots" | "pm" | "ceo";
+
+/**
+ * What a task still lacks before a sign-off can be given. Empty means the
+ * person whose sign-off it is can give it now — and that it is waiting on
+ * them, which is what puts it under their bell.
+ *
+ * A flow cannot be agreed without a flow to look at, steps that say what each
+ * box means, and a line on what the whole thing is for. A build cannot be
+ * reviewed, or a result approved, on mock screens: by then every step shows
+ * what was actually built.
+ */
+export function signOffGaps(signOff: SignOff, state: ReviewState): ReviewGap[] {
+  const gaps: ReviewGap[] = [];
+  if (!state.goal?.trim()) gaps.push("goal");
+  if (!state.hasFlow) gaps.push("flow");
+  if (state.stepCount === 0) gaps.push("steps");
+  if (signOff !== "FLOW" && state.stepCount > 0 && state.stepsWithoutReal > 0) {
+    gaps.push("realScreenshots");
+  }
+  if (SIGN_OFF_HOLDER[signOff] === "pm" && !state.hasPm) gaps.push("pm");
+  if (SIGN_OFF_HOLDER[signOff] === "ceo" && !state.hasCeo) gaps.push("ceo");
+  return gaps;
+}
+
+/** True when the next sign-off is ready to be given: the review waits on a person, not on work. */
+export function awaitingSignOff(state: ReviewState): SignOff | null {
+  const next = nextSignOff(state);
+  return next && signOffGaps(next, state).length === 0 ? next : null;
+}
+
+/**
+ * The moves a review can make: give one of the three sign-offs, or take the
+ * latest one back. There is no "send back" — a reviewer who wants changes
+ * says so in the discussion, and the sign-off simply stays ungiven.
+ */
+export const PROCESS_ACTIONS = ["APPROVE_FLOW", "APPROVE_BUILD", "APPROVE_RESULT", "WITHDRAW"] as const;
 export type ProcessAction = (typeof PROCESS_ACTIONS)[number];
 
-export const ACTION_TARGET: Record<ProcessAction, ProcessStage> = {
-  REQUEST_FLOW: "FLOW_REVIEW",
-  APPROVE_FLOW: "BUILDING",
-  REQUEST_PM: "PM_REVIEW",
-  APPROVE_PM: "CEO_REVIEW",
-  CHANGES_PM: "BUILDING",
-  REQUEST_CEO: "CEO_REVIEW",
-  APPROVE_CEO: "DONE",
-  CHANGES_CEO: "BUILDING",
-  REOPEN: "FLOW_REVIEW",
+export const APPROVAL_ACTION: Record<SignOff, ProcessAction> = {
+  FLOW: "APPROVE_FLOW",
+  BUILD: "APPROVE_BUILD",
+  RESULT: "APPROVE_RESULT",
 };
 
-/** The stages each move may start from. */
-const ACTION_FROM: Record<ProcessAction, ProcessStage[]> = {
-  REQUEST_FLOW: ["DRAFT"],
-  APPROVE_FLOW: ["FLOW_REVIEW"],
-  REQUEST_PM: ["BUILDING"],
-  APPROVE_PM: ["PM_REVIEW"],
-  CHANGES_PM: ["PM_REVIEW"],
-  REQUEST_CEO: ["BUILDING"],
-  APPROVE_CEO: ["CEO_REVIEW"],
-  CHANGES_CEO: ["CEO_REVIEW"],
-  REOPEN: ["BUILDING", "PM_REVIEW", "CEO_REVIEW", "DONE"],
-};
-
-/** Sending work back is a decision someone else has to act on, so it is explained. */
-export function actionNeedsComment(action: ProcessAction): boolean {
-  return action === "CHANGES_CEO";
+export function signOffOf(action: ProcessAction): SignOff | null {
+  return SIGN_OFFS.find((signOff) => APPROVAL_ACTION[signOff] === action) ?? null;
 }
 
-export function actionTakesComment(action: ProcessAction): boolean {
-  return action === "CHANGES_CEO" || action === "CHANGES_PM";
+function holds(role: ProcessRole, signOff: SignOff): boolean {
+  return SIGN_OFF_HOLDER[signOff] === "pm" ? role.isPm : role.isCeo;
 }
 
 /**
- * The moves open to one person on a task as it stands.
- *
- * `pmApproved` is what makes REQUEST_CEO exist: when the CEO sends a build the
- * PM already approved back for changes, the fix returns straight to the CEO
- * rather than through a PM who has nothing new to say. A build the PM has not
- * approved — or one whose flow changed — has no such shortcut.
+ * The moves open to one person on a task as it stands. Approving is offered
+ * to whoever holds the next sign-off, whether or not the task is ready for it
+ * — the page then says what is missing, which is more use than no button.
  */
-export function availableActions(
-  stage: ProcessStage,
-  role: ProcessRole,
-  state: { pmApproved: boolean },
-): ProcessAction[] {
-  return PROCESS_ACTIONS.filter((action) => {
-    if (!ACTION_FROM[action].includes(stage)) return false;
-    switch (action) {
-      case "REQUEST_FLOW":
-      case "REQUEST_PM":
-      case "REOPEN":
-        return role.canEdit;
-      case "REQUEST_CEO":
-        return role.canEdit && state.pmApproved;
-      case "APPROVE_FLOW":
-      case "APPROVE_PM":
-      case "CHANGES_PM":
-        return role.isPm;
-      case "APPROVE_CEO":
-      case "CHANGES_CEO":
-        return role.isCeo;
-    }
-  });
-}
-
-/** True when the move could be made from this stage by someone, whoever asks. */
-export function actionFitsStage(action: ProcessAction, stage: ProcessStage): boolean {
-  return ACTION_FROM[action].includes(stage);
+export function availableActions(state: ReviewState, role: ProcessRole): ProcessAction[] {
+  const actions: ProcessAction[] = [];
+  const next = nextSignOff(state);
+  if (next && holds(role, next)) actions.push(APPROVAL_ACTION[next]);
+  const latest = latestSignOff(state);
+  if (latest && holds(role, latest)) actions.push("WITHDRAW");
+  return actions;
 }
 
 // ---------------------------------------------------------------------------
-// What a stage needs before a task may enter it
+// What a step shows
 // ---------------------------------------------------------------------------
 
 type StepForCheck = { screenshots: { kind: ScreenshotKind }[] };
 
-/** Steps with no real screenshot yet — what stands between a build and the CEO. */
+/** Steps with no real screenshot yet — what stands between a build and its review. */
 export function stepsWithoutRealScreenshot<S extends StepForCheck>(steps: readonly S[]): S[] {
   return steps.filter((step) => !step.screenshots.some((shot) => shot.kind === "REAL"));
-}
-
-/**
- * Why a task cannot go to flow review yet, as a list of what is missing.
- * Empty means it can. A review of a flow needs a flow to look at, steps that
- * say what each box means, and a line on what the whole thing is for.
- */
-export function flowReviewGaps(task: {
-  goal: string | null;
-  hasFlow: boolean;
-  stepCount: number;
-}): ("goal" | "flow" | "steps")[] {
-  const gaps: ("goal" | "flow" | "steps")[] = [];
-  if (!task.goal?.trim()) gaps.push("goal");
-  if (!task.hasFlow) gaps.push("flow");
-  if (task.stepCount === 0) gaps.push("steps");
-  return gaps;
 }
 
 // ---------------------------------------------------------------------------

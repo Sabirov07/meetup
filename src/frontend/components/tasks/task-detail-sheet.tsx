@@ -16,8 +16,8 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { updateSpace } from "@/backend/actions/spaces";
 import { addDependency, removeDependency, updateTask } from "@/backend/actions/tasks";
+import { setProcessReviewers } from "@/backend/actions/workspace";
 import {
   NO_SPACE,
   TASK_CATEGORIES,
@@ -39,7 +39,7 @@ import { Avatar, AvatarStack } from "@/frontend/components/ui/avatar";
 import { Badge, Dot } from "@/frontend/components/ui/badge";
 import { Button } from "@/frontend/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/frontend/components/ui/dialog";
-import { Separator, Tooltip } from "@/frontend/components/ui/feedback";
+import { Separator, Switch, Tooltip } from "@/frontend/components/ui/feedback";
 import { RelativeTime } from "@/frontend/components/ui/relative-time";
 import {
   Input,
@@ -53,7 +53,7 @@ import { Discussion } from "./discussion";
 import { TaskDoc } from "./task-doc";
 import { TaskFormDialog } from "./task-form-dialog";
 import { TaskSubtasks } from "./task-subtasks";
-import { DormantProcessNotice, ProcessBlocks, ProcessStagePill } from "./process-blocks";
+import { ProcessBlocks } from "./process-blocks";
 import { taskLink, useTasks } from "./task-store";
 import { useStatusMeta } from "./status-meta";
 import { Menu, MenuContent, MenuTrigger } from "@/frontend/components/ui/menu";
@@ -176,12 +176,6 @@ function TaskDetail({
         currentMemberId,
       ).canEdit
     : false;
-  // A task that carries a goal or a flow, filed in a section that is not a
-  // process section: everything a process needs is there except the switch.
-  const dormantSection =
-    !process && task.dormantProcess && task.space
-      ? (spaces.find((space) => space.id === task.space?.id) ?? null)
-      : null;
   /** Whether the properties are unfolded, where the layout folds them. */
   const [detailsOpen, setDetailsOpen] = useState(false);
   /** The block someone asked to comment on, handed to the discussion below. */
@@ -214,12 +208,11 @@ function TaskDetail({
   const isAdministrator =
     members.find((member) => member.id === currentMemberId)?.role === "ADMINISTRATOR";
 
-  /** The CEO is the section's, so this changes it for every process filed there. */
-  async function setSectionCeo(ceoMemberId: string | null) {
-    if (!task.space) return;
-    // The action refreshes the page, which hands every task in the section
-    // back with its new approver.
-    const result = await updateSpace({ id: task.space.id, ceoMemberId });
+  /** The CEO is the workspace's, so this changes it for every process in it. */
+  async function setWorkspaceCeo(ceoMemberId: string | null) {
+    // The action refreshes the page, which hands every process back with its
+    // new approver.
+    const result = await setProcessReviewers({ ceoMemberId });
     if (!result.ok) toast.error(t("detail.saveFailed"), { description: result.error });
   }
 
@@ -241,25 +234,22 @@ function TaskDetail({
           title: beside it they left a long title four words a line. */}
       <div className="flex shrink-0 flex-wrap items-start gap-x-2 gap-y-1.5 border-b border-line px-4 py-3">
         <div className="order-2 flex min-w-0 basis-full items-start gap-2 sm:order-none sm:flex-1 sm:basis-0">
-        {/* A process is finished by its last approval, not by a tick. */}
-        {!process && (
-          <button
-            onClick={() =>
-              move(task.id, { status: task.status === "COMPLETED" ? "TODO" : "COMPLETED" })
-            }
-            aria-label={
-              task.status === "COMPLETED" ? t("tasks.row.markTodo") : t("tasks.row.markComplete")
-            }
-            className={cn(
-              "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
-              task.status === "COMPLETED"
-                ? "border-success bg-success text-canvas"
-                : "border-line-strong text-transparent hover:border-accent hover:text-accent",
-            )}
-          >
-            <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
-          </button>
-        )}
+        <button
+          onClick={() =>
+            move(task.id, { status: task.status === "COMPLETED" ? "TODO" : "COMPLETED" })
+          }
+          aria-label={
+            task.status === "COMPLETED" ? t("tasks.row.markTodo") : t("tasks.row.markComplete")
+          }
+          className={cn(
+            "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+            task.status === "COMPLETED"
+              ? "border-success bg-success text-canvas"
+              : "border-line-strong text-transparent hover:border-accent hover:text-accent",
+          )}
+        >
+          <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+        </button>
 
         <div className="min-w-0 flex-1">
           {editingTitle ? (
@@ -292,10 +282,7 @@ function TaskDetail({
               <h2
                 className={cn(
                   "text-sm font-semibold leading-5 tracking-[-0.01em]",
-                  // A finished process is a reference, not a crossed-off chore.
-                  task.status === "COMPLETED" && !process
-                    ? "text-text-muted line-through"
-                    : "text-text",
+                  task.status === "COMPLETED" ? "text-text-muted line-through" : "text-text",
                 )}
               >
                 {task.title}
@@ -329,7 +316,6 @@ function TaskDetail({
         </div>
 
         <div className="order-1 flex w-full shrink-0 items-center gap-1 sm:order-none sm:w-auto">
-          {process && <ProcessStagePill task={task} />}
           {/* Pushes the buttons to the far edge when they have the row. */}
           <span aria-hidden className="flex-1 sm:hidden" />
           <CopyLinkButton task={task} />
@@ -375,10 +361,6 @@ function TaskDetail({
           last share the right-hand column. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_minmax(0,1fr)] lg:overflow-hidden">
         <div className="order-2 min-w-0 shrink-0 lg:order-none lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:min-h-0 lg:overflow-y-auto">
-          {dormantSection && (
-            <DormantProcessNotice section={dormantSection} />
-          )}
-
           {process ? (
             <>
               {/* A process leads with what is reviewed — goal, flow, steps with
@@ -432,6 +414,7 @@ function TaskDetail({
             <span className="shrink-0 text-xs font-medium text-text">{t("detail.details")}</span>
             <span className="min-w-0 flex-1 truncate text-right text-2xs text-text-faint">
               {[
+                statusOf(task.status).label,
                 task.owner?.name ?? t("common.unassigned"),
                 t(`priority.${task.priority}.label`),
                 task.dueDate ? due.text : null,
@@ -442,102 +425,28 @@ function TaskDetail({
             </span>
           </button>
           <div className={cn("space-y-2.5 px-4 pb-3.5 lg:block lg:py-3.5", !detailsOpen && "hidden")}>
-            {process ? (
-              <>
-                {/* In place of a status: the two people who hold its gates. */}
-                <Property label={t("process.pmReviewer")}>
-                  <Select
-                    value={process.pmReviewer?.id ?? "UNASSIGNED"}
-                    disabled={!mayEditProcess}
-                    onValueChange={(value) =>
-                      void save({
-                        id: task.id,
-                        pmReviewerMemberId: value === "UNASSIGNED" ? null : value,
-                      })
-                    }
-                  >
-                    <SelectTrigger size="sm" className="w-full">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <Avatar member={process.pmReviewer} size="xs" />
-                        <span className="truncate">
-                          {process.pmReviewer?.name ?? t("process.reviewer.unset")}
-                        </span>
-                      </span>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {members.map((member) => (
-                        <SelectItem key={member.id} value={member.id}>
-                          {member.name}
-                        </SelectItem>
-                      ))}
-                      <SelectItem value="UNASSIGNED">{t("process.reviewer.sectionDefault")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Property>
-                <Property label={t("process.ceo")}>
-                  {isAdministrator && task.space ? (
-                    // Whoever signs off is set once, for the section — but an
-                    // administrator looking at a task that says "not set" should
-                    // be able to set it here, not be sent to a settings dialog.
-                    <Tooltip content={t("process.ceo.sectionWide", { section: task.space.name })}>
-                      <span className="block min-w-0">
-                        <Select
-                          value={process.ceo?.id ?? "UNASSIGNED"}
-                          onValueChange={(value) => void setSectionCeo(value === "UNASSIGNED" ? null : value)}
-                        >
-                          <SelectTrigger size="sm" className="w-full">
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <Avatar member={process.ceo} size="xs" />
-                              <span className="truncate">
-                                {process.ceo?.name ?? t("process.reviewer.unset")}
-                              </span>
-                            </span>
-                          </SelectTrigger>
-                          <SelectContent>
-                            {members.map((member) => (
-                              <SelectItem key={member.id} value={member.id}>
-                                {member.name}
-                              </SelectItem>
-                            ))}
-                            <SelectItem value="UNASSIGNED">{t("process.reviewer.unset")}</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </span>
-                    </Tooltip>
-                  ) : (
-                    <Tooltip content={t("process.ceo.hint")}>
-                      <span className="flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-dashed border-line px-2 text-xs text-text-secondary">
-                        <Avatar member={process.ceo} size="xs" />
-                        <span className="truncate">{process.ceo?.name ?? t("process.reviewer.unset")}</span>
-                      </span>
-                    </Tooltip>
-                  )}
-                </Property>
-              </>
-            ) : (
-              <Property label={t("detail.property.status")}>
-                <Select
-                  value={task.status}
-                  onValueChange={(value) => move(task.id, { status: value as TaskView["status"] })}
-                >
-                  <SelectTrigger size="sm" className="w-full">
-                    <span className="flex items-center gap-1.5">
-                      <Dot tone={statusOf(task.status).tone} />
-                      {statusOf(task.status).label}
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {allStatuses.map((status) => (
-                      <SelectItem key={status.key} value={status.key}>
-                        {status.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Property>
-            )}
+            <Property label={t("detail.property.status")}>
+              <Select
+                value={task.status}
+                onValueChange={(value) => move(task.id, { status: value as TaskView["status"] })}
+              >
+                <SelectTrigger size="sm" className="w-full">
+                  <span className="flex items-center gap-1.5">
+                    <Dot tone={statusOf(task.status).tone} />
+                    {statusOf(task.status).label}
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  {allStatuses.map((status) => (
+                    <SelectItem key={status.key} value={status.key}>
+                      {status.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Property>
 
-            <Property label={t(process ? "process.author" : "detail.property.assignee")}>
+            <Property label={t("detail.property.assignee")}>
               <Select
                 value={task.owner?.id ?? "UNASSIGNED"}
                 onValueChange={(value) =>
@@ -725,6 +634,108 @@ function TaskDetail({
                 </div>
               </Property>
             )}
+
+            {/* What makes this task a process, and who signs it off. Last,
+                under a rule: it is set once and then left alone, unlike the
+                rows above it. */}
+            <div className="space-y-2.5 border-t border-line pt-2.5">
+              <Property label={t("process.switch")}>
+                <Tooltip
+                  content={
+                    process?.bySection && task.space
+                      ? t("process.switch.bySection", { section: task.space.name })
+                      : process && !mayEditProcess
+                        ? t("process.switch.locked")
+                        : t("process.switch.hint")
+                  }
+                >
+                  <span className="flex h-7 items-center">
+                    <Switch
+                      checked={process !== null}
+                      disabled={process !== null && (process.bySection || !mayEditProcess)}
+                      onCheckedChange={(isProcess) => void save({ id: task.id, isProcess })}
+                      aria-label={t("process.switch")}
+                    />
+                  </span>
+                </Tooltip>
+              </Property>
+
+              {process && (
+                <>
+                  <Property label={t("process.pmReviewer")}>
+                    <Select
+                      value={process.pmReviewerIsOwn ? (process.pmReviewer?.id ?? "DEFAULT") : "DEFAULT"}
+                      disabled={!mayEditProcess}
+                      onValueChange={(value) =>
+                        void save({
+                          id: task.id,
+                          pmReviewerMemberId: value === "DEFAULT" ? null : value,
+                        })
+                      }
+                    >
+                      <SelectTrigger size="sm" className="w-full">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <Avatar member={process.pmReviewer} size="xs" />
+                          <span className="truncate">
+                            {process.pmReviewer?.name ?? t("process.reviewer.unset")}
+                          </span>
+                        </span>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {members.map((member) => (
+                          <SelectItem key={member.id} value={member.id}>
+                            {member.name}
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="DEFAULT">{t("process.reviewer.workspaceDefault")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Property>
+                  <Property label={t("process.ceo")}>
+                    {isAdministrator ? (
+                      // Whoever gives the final approval is set once, for the
+                      // workspace — but an administrator looking at a task that
+                      // says "not set" should be able to set it here, not be
+                      // sent to the settings page.
+                      <Tooltip content={t("process.ceo.workspaceWide")}>
+                        <span className="block min-w-0">
+                          <Select
+                            value={process.ceo?.id ?? "UNASSIGNED"}
+                            onValueChange={(value) =>
+                              void setWorkspaceCeo(value === "UNASSIGNED" ? null : value)
+                            }
+                          >
+                            <SelectTrigger size="sm" className="w-full">
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <Avatar member={process.ceo} size="xs" />
+                                <span className="truncate">
+                                  {process.ceo?.name ?? t("process.reviewer.unset")}
+                                </span>
+                              </span>
+                            </SelectTrigger>
+                            <SelectContent>
+                              {members.map((member) => (
+                                <SelectItem key={member.id} value={member.id}>
+                                  {member.name}
+                                </SelectItem>
+                              ))}
+                              <SelectItem value="UNASSIGNED">{t("process.reviewer.unset")}</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </span>
+                      </Tooltip>
+                    ) : (
+                      <Tooltip content={t("process.ceo.hint")}>
+                        <span className="flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-dashed border-line px-2 text-xs text-text-secondary">
+                          <Avatar member={process.ceo} size="xs" />
+                          <span className="truncate">{process.ceo?.name ?? t("process.reviewer.unset")}</span>
+                        </span>
+                      </Tooltip>
+                    )}
+                  </Property>
+                </>
+              )}
+            </div>
           </div>
 
         </div>

@@ -90,6 +90,8 @@ export async function getSessionContext(): Promise<SessionContext | null> {
       id: true,
       name: true,
       slug: true,
+      pmReviewerMemberId: true,
+      ceoMemberId: true,
       members: { select: memberSelect, orderBy: { createdAt: "asc" } },
     },
   });
@@ -103,6 +105,8 @@ export async function getSessionContext(): Promise<SessionContext | null> {
       name: workspace.name,
       slug: workspace.slug,
       members: workspace.members.map(toMemberSummary),
+      pmReviewerMemberId: workspace.pmReviewerMemberId,
+      ceoMemberId: workspace.ceoMemberId,
     },
     member: toMemberSummary(membership),
   };

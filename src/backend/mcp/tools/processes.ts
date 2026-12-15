@@ -3,11 +3,11 @@
  * to its steps, and asking for a review.
  *
  * What Claude can do here stops exactly where a person's judgement starts. It
- * can write the goal, draw the flow, add the steps, attach the screens and put
- * the task in front of a reviewer. It cannot approve anything: there is no
- * tool for it, and `update_task` refuses to change the status of a process.
- * An approval is a person saying "I looked at this", and a tool call saying it
- * on their behalf would make every approval in the app mean less.
+ * can write the goal, draw the flow, add the steps, attach the screens and
+ * tell the reviewer the task is ready. It cannot sign anything off: there is
+ * no tool for it. A sign-off is a person saying "I looked at this", and a tool
+ * call saying it on their behalf would make every sign-off in the app mean
+ * less.
  */
 
 import { readFile } from "node:fs/promises";
@@ -16,9 +16,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { db } from "@/backend/db";
 import { loadProcessTask } from "@/backend/process/access";
-import { performProcessAction } from "@/backend/process/gates";
+import { notifyOfMessage } from "@/backend/notifications/discussion";
 import { attachStepScreenshot } from "@/backend/process/screenshots";
-import { defaultProcessSection } from "@/backend/process/sections";
 import { MAX_IMAGE_BYTES, attachmentUrl, formatBytes } from "@/shared/doc/attachments";
 import {
   addFlowEdges,
@@ -28,13 +27,16 @@ import {
   flowNodeInput,
 } from "@/shared/domain/flow-layout";
 import { LABEL_MAX, type FlowchartDocument } from "@/shared/domain/flowchart";
+import { mentionsIn } from "@/shared/domain/mentions";
 import {
   GOAL_MAX,
   SCREENSHOT_CAPTION_MAX,
-  STAGE_NAME,
-  STAGE_STATUS,
-  actionFitsStage,
-  type ProcessAction,
+  SIGN_OFF_HOLDER,
+  SIGN_OFF_NAME,
+  SIGN_OFFS,
+  nextSignOff,
+  signOffGaps,
+  type ReviewGap,
 } from "@/shared/domain/process";
 import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtasks";
 import { TASK_PRIORITIES } from "@/shared/domain/types";
@@ -47,9 +49,12 @@ import {
   linkFor,
   logAll,
   parseDue,
+  people,
   resolveMember,
   resolveSection,
+  resolveStatus,
   resolveWorkspace,
+  statusNames,
   titleArg,
   workspaceArg,
 } from "../context";
@@ -80,7 +85,7 @@ export function registerProcessTools(server: McpServer, options: McpServerOption
     "create_process",
     {
       description:
-        "Draft a whole process task in one call: the task, its goal, a flowchart, and the steps tied to the flowchart's boxes. It lands in a process section as a Draft, ready for the team to read. Steps are chained in order unless arrows say otherwise; add extraBoxes for a decision or a note. Afterwards: attach_step_screenshot for mock screens, then request_review with stage flow.",
+        "Draft a whole process task in one call: the task, its goal, a flowchart, and the steps tied to the flowchart's boxes. It is an ordinary task in whichever section and status you give it, with the process blocks switched on. Steps are chained in order unless arrows say otherwise; add extraBoxes for a decision or a note. Afterwards: attach_step_screenshot for mock screens, then request_review.",
       inputSchema: {
         workspace: workspaceArg,
         title: titleArg,
@@ -121,12 +126,13 @@ export function registerProcessTools(server: McpServer, options: McpServerOption
         section: z
           .string()
           .optional()
-          .describe('A process section\'s name. Defaults to the workspace\'s process section, creating "Processes" if there is none.'),
+          .describe("Any section's name, from list_workspaces: file it where the work belongs. No section if omitted."),
+        status: z.string().optional().describe("Status key or label, from list_workspaces. Default TODO."),
         owner: z
           .string()
           .optional()
-          .describe('The author, who builds it: member name, email or id. Defaults to "me", the configured member.'),
-        pmReviewer: z.string().optional().describe("Defaults to the section's PM reviewer."),
+          .describe('The assignee, who builds it: member name, email or id. Defaults to "me", the configured member.'),
+        pmReviewer: z.string().optional().describe("Defaults to the workspace's PM reviewer."),
         description: z.string().max(50_000).optional().describe("Longer notes, in Markdown. The goal stays short."),
         priority: z.enum(TASK_PRIORITIES).optional().describe("Default MEDIUM."),
         dueDate: z.string().optional().describe("yyyy-MM-dd."),
@@ -136,31 +142,8 @@ export function registerProcessTools(server: McpServer, options: McpServerOption
       const ws = await resolveWorkspace(args.workspace);
       const actor = await actorFor(ws.id);
 
-      const named = args.section ? await resolveSection(ws.id, args.section) : null;
-      if (args.section && !named) throw new Error("A process has to be filed in a process section.");
-      const section = named
-        ? await db.space.findUniqueOrThrow({
-            where: { id: named.id },
-            select: { id: true, name: true, isProcess: true, pmReviewerMemberId: true, ceoMemberId: true },
-          })
-        : await db.space.findUniqueOrThrow({
-            where: {
-              id: (
-                await defaultProcessSection({
-                  workspaceId: ws.id,
-                  actorMemberId: actor.id,
-                  name: "Processes",
-                  description: "How things work here: agreed, built, then shown",
-                })
-              ).id,
-            },
-            select: { id: true, name: true, isProcess: true, pmReviewerMemberId: true, ceoMemberId: true },
-          });
-      if (!section.isProcess) {
-        throw new Error(
-          `"${section.name}" is not a process section. Use manage_section with process: true to make it one, or omit section.`,
-        );
-      }
+      const section = args.section ? await resolveSection(ws.id, args.section) : null;
+      const status = args.status ? resolveStatus(await statusNames(ws.id), args.status) : "TODO";
 
       const owner = args.owner ? await resolveMember(ws.id, args.owner) : actor;
       const pmReviewer = args.pmReviewer ? await resolveMember(ws.id, args.pmReviewer) : null;
@@ -199,15 +182,18 @@ export function registerProcessTools(server: McpServer, options: McpServerOption
       const created = await db.task.create({
         data: {
           workspaceId: ws.id,
-          spaceId: section.id,
+          spaceId: section?.id ?? null,
+          isProcess: true,
           title: args.title,
           description: args.description?.trim() || null,
           goal: args.goal,
           flowchartId: chart.id,
           ownerMemberId: owner.id,
           creatorMemberId: actor.id,
-          pmReviewerMemberId: pmReviewer?.id ?? section.pmReviewerMemberId,
-          status: STAGE_STATUS.DRAFT,
+          // Null leaves it to the workspace's reviewer, whoever that is later.
+          pmReviewerMemberId: pmReviewer?.id ?? null,
+          status,
+          completedAt: status === "COMPLETED" ? new Date() : null,
           priority: args.priority ?? "MEDIUM",
           dueDate: args.dueDate ? parseDue(args.dueDate) : null,
           // A person asked for it, through Claude: a commitment, not a proposal.
@@ -245,9 +231,9 @@ export function registerProcessTools(server: McpServer, options: McpServerOption
         ...linkFor(appPath.task(created.id)),
         flowchartId: chart.id,
         ...linkFor(appPath.flowchart(chart.id), "flowchartUrl"),
-        section: section.name,
-        stage: STAGE_NAME.DRAFT,
-        author: owner.user.name,
+        section: section?.name ?? null,
+        status: (await statusNames(ws.id)).get(status) ?? status,
+        assignee: owner.user.name,
         pmReviewer: nameOf(task?.parties.pmReviewerId),
         ceo: nameOf(task?.parties.ceoId),
         steps: created.subtasks.map((step, index) => ({
@@ -258,8 +244,10 @@ export function registerProcessTools(server: McpServer, options: McpServerOption
         })),
         next: [
           "attach_step_screenshot for mock screens (kind: mock)",
-          'request_review with stage "flow" once the team should read it',
-          ...(task?.parties.pmReviewerId ? [] : ["this section has no PM reviewer yet: set one with manage_section"]),
+          "request_review once the PM should agree the flow",
+          ...(task?.parties.pmReviewerId
+            ? []
+            : ["this workspace has no PM reviewer yet: an administrator sets one with set_process_reviewers"]),
         ],
       });
     },
@@ -268,9 +256,9 @@ export function registerProcessTools(server: McpServer, options: McpServerOption
   server.registerTool(
     "attach_step_screenshot",
     {
-      description: `Attach an image to one step of a process, with a caption, marked mock (a drawing of the screen before the build) or real (a capture of what was built — what CEO review needs on every step). Pass the image as ${
+      description: `Attach an image to one step of a process, with a caption, marked mock (a drawing of the screen before the build) or real (a capture of what was built — every step needs one before the build can be signed off). Pass the image as ${
         options.localFiles ? "path (a PNG/JPEG/GIF/WebP/AVIF file on this machine) or as imageBase64" : "imageBase64"
-      }. Up to ${formatBytes(MAX_IMAGE_BYTES)}. Step ids come from get_task or create_process. Only the task's author or PM reviewer may attach.`,
+      }. Up to ${formatBytes(MAX_IMAGE_BYTES)}. Step ids come from get_task or create_process. Only the task's assignee or PM reviewer may attach.`,
       inputSchema: {
         stepId: z.string(),
         kind: z
@@ -356,49 +344,111 @@ export function registerProcessTools(server: McpServer, options: McpServerOption
     "request_review",
     {
       description:
-        'Move a process task into a review and hand it to its reviewer: "flow" (the PM agrees the flow before the build — needs a goal, a flow and steps), "pm" (the PM reviews the finished build), or "ceo" (back to the CEO after they asked for changes to a build the PM already approved — needs a real screenshot on every step). The reviewer sees it under their notifications. This asks for a review; it never gives one. Only the task\'s author or PM reviewer may ask.',
+        'Tell a process task\'s reviewer it is ready for the next sign-off. A review is three sign-offs in order — flow (the PM agrees the flow: needs a goal, a flow and steps), build (the PM reviews what was built: also a real screenshot on every step), result (the CEO gives the final approval) — and each is a person\'s to give, in the app. This checks the task has what the next one needs, says what is missing if it does not, and otherwise records the request and, with a note, posts it in the discussion mentioning the reviewer. It never signs anything off, and it does not change the task\'s status.',
       inputSchema: {
         taskId: z.string(),
-        stage: z.enum(["flow", "pm", "ceo"]),
+        signOff: z
+          .enum(["flow", "build", "result"])
+          .optional()
+          .describe("Which sign-off is being asked for. Defaults to the next one; anything else is refused with where the review stands."),
+        note: z
+          .string()
+          .trim()
+          .max(2000)
+          .optional()
+          .describe("A line for the reviewer, posted in the task's discussion with their name mentioned."),
       },
     },
-    async ({ taskId, stage }) => {
+    async ({ taskId, signOff, note }) => {
       const task = await loadProcessTask(taskId);
       if (!task) throw new Error(`No task ${taskId}.`);
       const actor = await actorFor(task.workspaceId);
-
-      // Asking for the flow to be reviewed again, once it has been agreed, is
-      // the "flow changed" move; from a draft it is the first request.
-      const action: ProcessAction =
-        stage === "pm"
-          ? "REQUEST_PM"
-          : stage === "ceo"
-            ? "REQUEST_CEO"
-            : task.stage === "DRAFT" || task.stage === null
-              ? "REQUEST_FLOW"
-              : "REOPEN";
-
-      // Said here rather than left to the rule's own message, which is
-      // written for someone looking at the task: Claude needs to be told
-      // where the task is, and so what can be asked for instead.
-      const standing = task.stage ?? "DRAFT";
-      if (task.isProcess && !actionFitsStage(action, standing)) {
+      if (!task.isProcess) {
         throw new Error(
-          `“${task.title}” is in ${STAGE_NAME[standing]}, and a ${stage === "flow" ? "flow" : stage.toUpperCase()} review cannot be asked for from there. ` +
-            "The order is Draft → Flow review → Building → PM review → CEO review → Done; approvals are given by people in the app.",
+          `“${task.title}” is not a process task. Make it one with update_task process: true, then ask again.`,
         );
       }
 
-      const result = await performProcessAction({ taskId, actorMemberId: actor.id, action });
+      const next = nextSignOff(task.review);
+      const given = SIGN_OFFS.filter((s) => task.review.given[s]).map((s) => SIGN_OFF_NAME[s]);
+      if (!next) {
+        return json({
+          requested: false,
+          task: task.title,
+          ...linkFor(appPath.task(task.id)),
+          message: "All three sign-offs have been given. There is nothing left to ask for.",
+        });
+      }
+      if (signOff && signOff !== SIGN_OFF_NAME[next]) {
+        throw new Error(
+          `The review of “${task.title}” is waiting on the ${SIGN_OFF_NAME[next]} sign-off (given so far: ${given.join(", ") || "none"}). ` +
+            "They are given in order — flow, build, result — by people in the app.",
+        );
+      }
+
+      const say: Record<ReviewGap, string> = {
+        goal: "a goal (update_task goal)",
+        flow: "a flow (update_task flowchartId, or create_flowchart first)",
+        steps: "at least one step (add_steps)",
+        realScreenshots: `a real screenshot on ${task.review.stepsWithoutReal} more step(s) (attach_step_screenshot kind: real)`,
+        pm: "a PM reviewer (update_task pmReviewer, or set_process_reviewers)",
+        ceo: "someone to give the final approval (set_process_reviewers, an administrator's to set)",
+      };
+      const gaps = signOffGaps(next, task.review);
+      if (gaps.length > 0) {
+        return json({
+          requested: false,
+          task: task.title,
+          ...linkFor(appPath.task(task.id)),
+          signOff: SIGN_OFF_NAME[next],
+          stillNeeds: gaps.map((gap) => say[gap]),
+          message: `Not ready for the ${SIGN_OFF_NAME[next]} sign-off yet. Add what is listed, then ask again.`,
+        });
+      }
+
+      const holderId = SIGN_OFF_HOLDER[next] === "pm" ? task.parties.pmReviewerId : task.parties.ceoId;
+      const roster = await people(task.workspaceId);
+      const holder = roster.find((person) => person.id === holderId) ?? null;
+
+      if (note && holder) {
+        // In the discussion, where a request between two people belongs, and
+        // addressed to the reviewer so it reaches their notifications.
+        const body = note.includes(`@${holder.name}`) ? note : `@${holder.name} ${note}`;
+        const { memberIds } = mentionsIn(body, roster);
+        const posted = await db.taskComment.create({
+          data: {
+            taskId: task.id,
+            authorMemberId: actor.id,
+            kind: "MESSAGE",
+            body,
+            mentionedMemberIds: memberIds,
+          },
+          select: { id: true },
+        });
+        await notifyOfMessage({
+          taskId: task.id,
+          commentId: posted.id,
+          authorMemberId: actor.id,
+          mentionedMemberIds: memberIds,
+        });
+      }
+      await logAll(task.workspaceId, actor.id, { taskId: task.id }, [
+        {
+          type: "TASK_UPDATED",
+          summary: `asked ${holder?.name ?? "the reviewer"} for the ${SIGN_OFF_NAME[next]} sign-off on “${task.title}”`,
+          metadata: { field: "review", process: "REQUEST", signOff: next, waitingOn: holderId },
+        },
+      ]);
+
       return json({
-        moved: true,
+        requested: true,
         as: actor.user.name,
         task: task.title,
         ...linkFor(appPath.task(task.id)),
-        from: STAGE_NAME[result.from],
-        to: STAGE_NAME[result.to],
-        waitingOn: result.notified.map((person) => person.name),
-        note: "Approval is a person's to give, in the app. This tool cannot approve.",
+        signOff: SIGN_OFF_NAME[next],
+        waitingOn: holder?.name ?? null,
+        notePosted: Boolean(note && holder),
+        note: "The sign-off is a person's to give, in the app; the reviewer sees the task under their notifications. This tool cannot give it.",
       });
     },
   );

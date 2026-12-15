@@ -14,7 +14,7 @@ import {
   processTaskIdsOn,
   storedFlow,
 } from "@/backend/process/flow";
-import { reopenForFlowChange } from "@/backend/process/gates";
+import { clearSignOffsForFlowChange } from "@/backend/process/gates";
 import { fail, guarded, ok, type ActionResult } from "./shared";
 
 /**
@@ -26,7 +26,7 @@ import { fail, guarded, ok, type ActionResult } from "./shared";
  *
  * The exception is a chart that is the flow of a process task. Its boxes and
  * arrows are what the team agreed to, so only that task's author and PM
- * reviewer may change them, and a change sends the task back to flow review.
+ * reviewer may change them, and a change clears the task's sign-offs.
  */
 
 const TITLE_MAX = 200;
@@ -131,7 +131,7 @@ export async function updateFlowchart(
     // The canvas keeps its own copy and saves on a timer; a refresh on every
     // save would re-render the segment under the person's hand. The metadata
     // writes (title, description) are the ones worth re-reading — and so is a
-    // save that just moved a task back to flow review.
+    // save that just cleared a task's sign-offs.
     if (changes.document === undefined || reopened.length > 0) refresh();
     return ok(chart);
   });
@@ -145,7 +145,7 @@ export async function deleteFlowchart(id: string): Promise<ActionResult<undefine
     // Deleting a process's flow is changing it, in the bluntest way there is.
     const taskIds = await processTaskIdsOn(id);
     await db.flowchart.delete({ where: { id } });
-    await reopenForFlowChange({ taskIds, actorMemberId: session.member.id });
+    await clearSignOffsForFlowChange({ taskIds, actorMemberId: session.member.id });
     refresh();
     return ok(undefined);
   });

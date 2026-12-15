@@ -47,12 +47,12 @@ const INSTRUCTIONS = `Meetup holds a team's tasks, sections, knowledge library, 
 
 Links: every result that names a task, page, flowchart or meeting carries its "url". Give the user that link. Never build one from an id or from a link seen elsewhere.
 
-Process tasks: a task filed in a process section is a process. It holds a goal, a flow (a flowchart whose boxes open the steps), steps with screenshots, and a review. It moves through Draft, Flow review, Building, PM review, CEO review and Done.
-- To draft one, use create_process: one call makes the task, its goal, its flowchart and the steps tied to the flowchart's boxes. Do not describe a process in a task's document, and do not leave its flowchart unattached.
-- To turn an existing task into a process: update_task with section (a process section), goal and flowchartId; then update_step with flowNodeId and actor for each step.
+Process tasks: any task can be a process, in any section. It then holds a goal, a flow (a flowchart whose boxes open the steps), steps with screenshots, and a review. Its section and its status are ordinary ones and work as on every other task; nothing about a process is moved through special statuses.
+- To draft one, use create_process: one call makes the task, its goal, its flowchart and the steps tied to the flowchart's boxes. Pass the section the work belongs in. Do not describe a process in a task's document, and do not leave its flowchart unattached.
+- To turn an existing task into a process where it is: update_task with process: true, goal and flowchartId; then update_step with flowNodeId and actor for each step.
 - attach_step_screenshot adds mock screens before the build and real ones after.
-- request_review hands the task to its reviewer. Approvals are given by people in the app. No tool approves, and update_task cannot change a process's status.
-- Only the task's author and its PM reviewer may change a process; the tools act as the configured member and are held to that.
+- The review is three sign-offs in order: flow (PM), build (PM), result (CEO). request_review tells the reviewer the task is ready for the next one, or says what it still needs. Sign-offs are given by people in the app. No tool gives one.
+- Only the task's assignee and its PM reviewer may change a process's goal, flow, steps and screenshots; the tools act as the configured member and are held to that.
 
 If create_process, attach_step_screenshot or request_review are not among your tools, your copy of this server's tool list is out of date: say so, and ask the user to reconnect the Meetup connector or start a new session.`;
 
@@ -77,7 +77,7 @@ function explainProcessErrors(server: McpServer) {
 /** A fresh server per connection: stdio has one, and stateless HTTP makes one per request. */
 export function buildMcpServer(options: McpServerOptions = {}) {
   configureLinks(options.baseUrl);
-  const server = new McpServer({ name: "meetup", version: "1.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "meetup", version: "1.2.0" }, { instructions: INSTRUCTIONS });
   explainProcessErrors(server);
   registerWorkspaceTools(server);
   registerTaskTools(server);

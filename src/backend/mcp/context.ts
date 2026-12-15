@@ -25,9 +25,8 @@ import {
 import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtasks";
 import type { TaskView } from "@/shared/domain/types";
 import { normaliseOrigin } from "@/shared/origin";
-import { STAGE_NAME, STEP_ACTORS, stageOf } from "@/shared/domain/process";
+import { STEP_ACTORS } from "@/shared/domain/process";
 import {
-  isDormantProcess,
   processFields,
   subtaskSelect,
   taskSpaceSelect,
@@ -160,7 +159,6 @@ export async function loadTasks(workspaceId: string, where: Record<string, unkno
     ...row,
     space: toSpaceRef(row.space),
     process: toProcessView(row, row.space, member),
-    dormantProcess: isDormantProcess(row, row.space),
     owner: row.owner ? member(row.owner) : null,
     assignees: row.assignees.map((a) => member(a.member)).filter((m) => m.id !== row.owner?.id),
     creator: row.creator ? member(row.creator) : null,
@@ -210,13 +208,7 @@ export async function people(workspaceId: string): Promise<{ id: string; name: s
 
 export async function statusNames(workspaceId: string): Promise<Map<string, string>> {
   const defs = await db.taskStatusDefinition.findMany({ where: { workspaceId }, select: { key: true, label: true } });
-  // A process stage has no label of its own unless the team renamed it.
-  const names = new Map(
-    defs.map((d) => {
-      const stage = stageOf(d.key);
-      return [d.key, d.label || (stage && stage !== "DONE" ? STAGE_NAME[stage] : d.key)];
-    }),
-  );
+  const names = new Map(defs.map((d) => [d.key, d.label || d.key]));
   for (const key of ["TODO", "IN_PROGRESS", "BLOCKED", "COMPLETED"]) if (!names.has(key)) names.set(key, key);
   return names;
 }
