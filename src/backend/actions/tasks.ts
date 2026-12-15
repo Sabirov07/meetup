@@ -925,6 +925,7 @@ export async function answerWithAi(input: {
     const thread = await listComments(input.taskId, session.workspace.id);
     const result = await adviseOnTask({
       task,
+      workspaceId: session.workspace.id,
       members: session.workspace.members,
       thread: thread
         .filter((entry) => entry.createdAt < question.createdAt)
