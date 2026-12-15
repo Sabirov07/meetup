@@ -292,6 +292,13 @@ export type TaskView = {
   subtasks: SubtaskRef[];
   /** Goal, flow and review — null unless the task is filed in a process section. */
   process: ProcessView | null;
+  /**
+   * Carries a goal or a flow while filed outside a process section: all the
+   * makings of a process, hidden for want of the section's switch. What lets
+   * the task say so, and offer the switch, instead of looking like nothing
+   * was written.
+   */
+  dormantProcess: boolean;
   commentCount: number;
   createdAt: string;
   updatedAt: string;

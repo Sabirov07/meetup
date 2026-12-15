@@ -31,6 +31,7 @@ import {
   reorderSubtasks,
   updateStep,
 } from "@/backend/actions/subtasks";
+import { updateSpace } from "@/backend/actions/spaces";
 import { updateTask } from "@/backend/actions/tasks";
 import {
   GOAL_MAX,
@@ -55,6 +56,7 @@ import type {
   MemberSummary,
   ProcessApproval,
   ProcessView,
+  SpaceSummary,
   SubtaskRef,
   TaskView,
 } from "@/shared/domain/types";
@@ -1180,7 +1182,51 @@ function GateRow({
   );
 }
 
-/** The stage a process is in, as the pill in the drawer's header. */
+/**
+ * Shown on a task that has a goal or a flow but sits in an ordinary section.
+ *
+ * Everything a process needs is on the task; what is missing is the section's
+ * switch, which lives in a settings dialog two menus away. This happens for
+ * real — an assistant drafts the process and files it under a section it just
+ * made — and without this the task simply looks as if nothing was written. So
+ * the task says what is going on and offers the switch where the person is
+ * already looking.
+ */
+export function DormantProcessNotice({ section }: { section: SpaceSummary }) {
+  const t = useT();
+  const [working, setWorking] = useState(false);
+
+  async function switchOn() {
+    setWorking(true);
+    // The action refreshes the page, which hands the task back as a process.
+    const result = await updateSpace({ id: section.id, isProcess: true });
+    setWorking(false);
+    if (result.ok) {
+      toast.success(t("process.dormant.done", { section: section.name }), {
+        description: t("process.dormant.doneHint"),
+      });
+    } else {
+      toast.error(t("process.dormant.failed"), { description: result.error });
+    }
+  }
+
+  return (
+    <div className="mx-4 mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line-accent bg-accent-dim/40 px-3.5 py-3">
+      <Workflow className="h-4 w-4 shrink-0 text-accent-bright" />
+      <div className="min-w-0 flex-1 basis-64">
+        <p className="text-[13px] font-medium text-text">
+          {t("process.dormant.title", { section: section.name })}
+        </p>
+        <p className="mt-0.5 text-2xs leading-4 text-text-muted">{t("process.dormant.body")}</p>
+      </div>
+      <Button variant="primary" size="sm" loading={working} onClick={() => void switchOn()}>
+        {t("process.dormant.action")}
+      </Button>
+    </div>
+  );
+}
+
+/** The stage a process is in, as the pill in the task's header. */
 export function ProcessStagePill({ task }: { task: TaskView }) {
   const t = useT();
   const stage = stageOf(task.status) ?? "DRAFT";

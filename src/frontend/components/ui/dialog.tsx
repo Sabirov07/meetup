@@ -24,7 +24,7 @@ function Overlay({ quiet, className }: { quiet?: boolean; className?: string }) 
   );
 }
 
-/** Centred modal. For editing in place, prefer <Sheet>. */
+/** Centred modal: forms, confirmations, and a task opened over its list. */
 export function DialogContent({
   className,
   children,
@@ -65,28 +65,6 @@ export function DialogContent({
             <X className="h-3.5 w-3.5" />
           </DialogPrimitive.Close>
         )}
-      </DialogPrimitive.Content>
-    </DialogPrimitive.Portal>
-  );
-}
-
-/** Right-hand drawer, used for task detail so context stays visible. */
-export function SheetContent({
-  className,
-  children,
-  ...props
-}: ComponentProps<typeof DialogPrimitive.Content>) {
-  return (
-    <DialogPrimitive.Portal>
-      <Overlay />
-      <DialogPrimitive.Content
-        className={cn(
-          "fixed inset-y-0 right-0 z-50 flex w-full max-w-[33rem] flex-col border-l border-line-strong bg-surface shadow-modal focus:outline-none data-[state=open]:animate-slide-in-right",
-          className,
-        )}
-        {...props}
-      >
-        {children}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   );

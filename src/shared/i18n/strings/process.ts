@@ -31,6 +31,10 @@ export const process = {
     "Set for the whole section, in its settings.",
     "Задаётся для всего раздела — в его настройках.",
   ],
+  "process.ceo.sectionWide": [
+    "Set for every process in “{section}”.",
+    "Задаётся для всех процессов раздела «{section}».",
+  ],
   "process.reviewer.unset": ["Not set", "Не назначен"],
   "process.reviewer.sectionDefault": ["The section's default", "По умолчанию для раздела"],
 
@@ -257,6 +261,21 @@ export const process = {
     "That stage is only for tasks in a process section",
     "Этот этап — только для задач из раздела процессов",
   ],
+  "process.dormant.title": [
+    "This task has a goal and a flow, but “{section}” is an ordinary section",
+    "У задачи есть цель и схема, но «{section}» — обычный раздел",
+  ],
+  "process.dormant.body": [
+    "Make it a process section and every task in it shows its goal, flow, steps with screenshots and review. Open tasks there become drafts.",
+    "Сделайте его разделом процессов — и каждая задача в нём покажет цель, схему, шаги со скриншотами и ревью. Незавершённые задачи раздела станут черновиками.",
+  ],
+  "process.dormant.action": ["Make it a process section", "Сделать разделом процессов"],
+  "process.dormant.done": ["“{section}” is now a process section", "«{section}» теперь раздел процессов"],
+  "process.dormant.doneHint": [
+    "Pick its PM reviewer and CEO in the section's settings.",
+    "Выберите PM-ревьюера и CEO в настройках раздела.",
+  ],
+  "process.dormant.failed": ["Could not change the section", "Не удалось изменить раздел"],
   "process.form.startsAsDraft": ["Starts as a draft", "Начинается как черновик"],
   "process.form.statusLocked": ["Set by its review", "Определяется этапом ревью"],
 

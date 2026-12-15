@@ -15,6 +15,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { updateSpace } from "@/backend/actions/spaces";
 import { addDependency, removeDependency, updateTask } from "@/backend/actions/tasks";
 import {
   NO_SPACE,
@@ -36,7 +37,7 @@ import { cn } from "@/frontend/lib/utils";
 import { Avatar, AvatarStack } from "@/frontend/components/ui/avatar";
 import { Badge, Dot } from "@/frontend/components/ui/badge";
 import { Button } from "@/frontend/components/ui/button";
-import { Dialog, DialogTitle, SheetContent } from "@/frontend/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/frontend/components/ui/dialog";
 import { Separator, Tooltip } from "@/frontend/components/ui/feedback";
 import { RelativeTime } from "@/frontend/components/ui/relative-time";
 import {
@@ -51,12 +52,25 @@ import { Discussion } from "./discussion";
 import { TaskDoc } from "./task-doc";
 import { TaskFormDialog } from "./task-form-dialog";
 import { TaskSubtasks } from "./task-subtasks";
-import { ProcessBlocks, ProcessStagePill } from "./process-blocks";
+import { DormantProcessNotice, ProcessBlocks, ProcessStagePill } from "./process-blocks";
 import { taskLink, useTasks } from "./task-store";
 import { useStatusMeta } from "./status-meta";
 import { Menu, MenuContent, MenuTrigger } from "@/frontend/components/ui/menu";
 import { PeopleMenuItems } from "./task-people";
 
+/**
+ * One task, opened over whichever list it was clicked in.
+ *
+ * A centred modal: the task takes the middle of the screen and the width a
+ * document, a flow and a strip of screenshots need, with its properties in a
+ * column beside the work rather than above it. It is still not a page — the
+ * list stays behind it, Escape or a click outside returns to it, and the
+ * address bar names the open task so it can be linked.
+ *
+ * The name is from when this was a drawer on the right-hand edge. That shape
+ * suited a task that was a title and six fields; it left a process's flow a
+ * few hundred pixels to be read in.
+ */
 export function TaskDetailSheet() {
   const { tasks, openTaskId, setOpenTaskId } = useTasks();
   const t = useT();
@@ -99,11 +113,19 @@ export function TaskDetailSheet() {
   return (
     <Dialog open={Boolean(task)} onOpenChange={(open) => !open && setOpenTaskId(null)}>
       {task && (
-        <SheetContent
+        <DialogContent
           aria-describedby={undefined}
-          // A process carries a flow and strips of screenshots, which the
-          // usual narrow drawer would reduce to a column of thumbnails.
-          className={task.process ? "max-w-[58rem]" : undefined}
+          // The header below has its own close button, beside the other
+          // actions, so the dialog's corner one would be a second.
+          showClose={false}
+          className={cn(
+            // A fixed, tall frame: the discussion loads after the task opens,
+            // and a modal that grew with it would jump under the pointer.
+            "h-[min(92vh,60rem)] max-h-none",
+            // A process carries a flow and strips of screenshots, so it gets
+            // the room for four boxes side by side.
+            task.process ? "max-w-[78rem]" : "max-w-[62rem]",
+          )}
           onEscapeKeyDown={(event) => {
             if (escapeOwners.current.size > 0) event.preventDefault();
           }}
@@ -112,7 +134,7 @@ export function TaskDetailSheet() {
           {/* Keyed by task id so opening a different task remounts with
               fresh drafts, instead of resetting them from an effect. */}
           <TaskDetail key={task.id} task={task} claimEscape={claimEscape} />
-        </SheetContent>
+        </DialogContent>
       )}
     </Dialog>
   );
@@ -150,6 +172,12 @@ function TaskDetail({
         currentMemberId,
       ).canEdit
     : false;
+  // A task that carries a goal or a flow, filed in a section that is not a
+  // process section: everything a process needs is there except the switch.
+  const dormantSection =
+    !process && task.dormantProcess && task.space
+      ? (spaces.find((space) => space.id === task.space?.id) ?? null)
+      : null;
   /** The block someone asked to comment on, handed to the discussion below. */
   const [commentAbout, setCommentAbout] = useState<{ text: string; nonce: number } | null>(null);
   const { meta: statusOf, all: allStatuses } = useStatusMeta();
@@ -176,6 +204,18 @@ function TaskDetail({
     (claims: boolean) => claimEscape("process", claims),
     [claimEscape],
   );
+
+  const isAdministrator =
+    members.find((member) => member.id === currentMemberId)?.role === "ADMINISTRATOR";
+
+  /** The CEO is the section's, so this changes it for every process filed there. */
+  async function setSectionCeo(ceoMemberId: string | null) {
+    if (!task.space) return;
+    // The action refreshes the page, which hands every task in the section
+    // back with its new approver.
+    const result = await updateSpace({ id: task.space.id, ceoMemberId });
+    if (!result.ok) toast.error(t("detail.saveFailed"), { description: result.error });
+  }
 
   async function save(change: Parameters<typeof updateTask>[0]) {
     const result = await updateTask(change);
@@ -313,462 +353,504 @@ function TaskDetail({
         </div>
       </div>
 
-      {/* Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {/* Properties */}
-        <div
-          className={cn(
-            "px-4 py-3.5",
-            // The wide drawer has room for the properties side by side.
-            process ? "grid gap-x-8 gap-y-2.5 sm:grid-cols-2" : "space-y-2.5",
+      {/* Body. Two columns on a wide screen — the work on the left, the facts
+          about it on the right — the way a task opens in Jira, ClickUp or
+          Trello: what you came to read gets the width, and the properties
+          stay in view beside it instead of pushing it down the page.
+
+          Three pieces rather than two, so that a narrow screen can stack
+          them in the order they are wanted there: the properties, then the
+          work, then the reference sections. On a wide one the first and the
+          last share the right-hand column. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_minmax(0,1fr)] lg:overflow-hidden">
+        <div className="order-2 min-w-0 shrink-0 lg:order-none lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:min-h-0 lg:overflow-y-auto">
+          {dormantSection && (
+            <DormantProcessNotice section={dormantSection} />
           )}
-        >
+
           {process ? (
             <>
-              {/* In place of a status: the two people who hold its gates. */}
-              <Property label={t("process.pmReviewer")}>
+              {/* A process leads with what is reviewed — goal, flow, steps with
+                  their screenshots, and the review itself. Its steps are the
+                  task's own checklist, drawn as steps of a flow rather than as
+                  things to tick. The free-form document follows, for whatever
+                  does not fit a block. */}
+              <ProcessBlocks
+                task={task}
+                process={process}
+                onCapturesEscapeChange={processClaimsEscape}
+                onComment={(text) => setCommentAbout({ text, nonce: Date.now() })}
+              />
+              <Separator />
+              <TaskDoc task={task} onCapturesEscapeChange={docClaimsEscape} />
+            </>
+          ) : (
+            <>
+              {/* The task's document: rich text, checklists and screenshots. */}
+              <TaskDoc task={task} onCapturesEscapeChange={docClaimsEscape} />
+
+              {/* The steps inside it. Under the brief, because that is the order the
+                  work is read in: what this is, then what it breaks down into. */}
+              <Separator />
+              <TaskSubtasks task={task} onCapturesEscapeChange={subtasksClaimEscape} />
+            </>
+          )}
+
+          {/* The conversation on this task */}
+          <Separator />
+          <Discussion task={task} about={commentAbout} />
+        </div>
+
+        <div className="order-1 shrink-0 border-b border-line lg:order-none lg:col-start-2 lg:row-start-1 lg:border-b-0 lg:border-l">
+          {/* Properties */}
+          <div className="space-y-2.5 px-4 py-3.5">
+            {process ? (
+              <>
+                {/* In place of a status: the two people who hold its gates. */}
+                <Property label={t("process.pmReviewer")}>
+                  <Select
+                    value={process.pmReviewer?.id ?? "UNASSIGNED"}
+                    disabled={!mayEditProcess}
+                    onValueChange={(value) =>
+                      void save({
+                        id: task.id,
+                        pmReviewerMemberId: value === "UNASSIGNED" ? null : value,
+                      })
+                    }
+                  >
+                    <SelectTrigger size="sm" className="w-full">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <Avatar member={process.pmReviewer} size="xs" />
+                        <span className="truncate">
+                          {process.pmReviewer?.name ?? t("process.reviewer.unset")}
+                        </span>
+                      </span>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {members.map((member) => (
+                        <SelectItem key={member.id} value={member.id}>
+                          {member.name}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value="UNASSIGNED">{t("process.reviewer.sectionDefault")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Property>
+                <Property label={t("process.ceo")}>
+                  {isAdministrator && task.space ? (
+                    // Whoever signs off is set once, for the section — but an
+                    // administrator looking at a task that says "not set" should
+                    // be able to set it here, not be sent to a settings dialog.
+                    <Tooltip content={t("process.ceo.sectionWide", { section: task.space.name })}>
+                      <span className="block min-w-0">
+                        <Select
+                          value={process.ceo?.id ?? "UNASSIGNED"}
+                          onValueChange={(value) => void setSectionCeo(value === "UNASSIGNED" ? null : value)}
+                        >
+                          <SelectTrigger size="sm" className="w-full">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <Avatar member={process.ceo} size="xs" />
+                              <span className="truncate">
+                                {process.ceo?.name ?? t("process.reviewer.unset")}
+                              </span>
+                            </span>
+                          </SelectTrigger>
+                          <SelectContent>
+                            {members.map((member) => (
+                              <SelectItem key={member.id} value={member.id}>
+                                {member.name}
+                              </SelectItem>
+                            ))}
+                            <SelectItem value="UNASSIGNED">{t("process.reviewer.unset")}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </span>
+                    </Tooltip>
+                  ) : (
+                    <Tooltip content={t("process.ceo.hint")}>
+                      <span className="flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-dashed border-line px-2 text-xs text-text-secondary">
+                        <Avatar member={process.ceo} size="xs" />
+                        <span className="truncate">{process.ceo?.name ?? t("process.reviewer.unset")}</span>
+                      </span>
+                    </Tooltip>
+                  )}
+                </Property>
+              </>
+            ) : (
+              <Property label={t("detail.property.status")}>
                 <Select
-                  value={process.pmReviewer?.id ?? "UNASSIGNED"}
-                  disabled={!mayEditProcess}
+                  value={task.status}
+                  onValueChange={(value) => move(task.id, { status: value as TaskView["status"] })}
+                >
+                  <SelectTrigger size="sm" className="w-full">
+                    <span className="flex items-center gap-1.5">
+                      <Dot tone={statusOf(task.status).tone} />
+                      {statusOf(task.status).label}
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {allStatuses.map((status) => (
+                      <SelectItem key={status.key} value={status.key}>
+                        {status.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Property>
+            )}
+
+            <Property label={t(process ? "process.author" : "detail.property.assignee")}>
+              <Select
+                value={task.owner?.id ?? "UNASSIGNED"}
+                onValueChange={(value) =>
+                  move(task.id, { ownerMemberId: value === "UNASSIGNED" ? null : value })
+                }
+              >
+                <SelectTrigger size="sm" className="w-full">
+                  <span className="flex items-center gap-1.5">
+                    <Avatar member={task.owner} size="xs" />
+                    {task.owner?.name ?? t("common.unassigned")}
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  {members.map((member) => (
+                    <SelectItem key={member.id} value={member.id}>
+                      {member.name}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value="UNASSIGNED">{t("common.unassigned")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Property>
+
+            {members.length > 1 && (
+              <Property label={t("detail.property.alsoOn")}>
+                <Menu>
+                  <MenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2 text-left text-xs text-text transition-colors hover:bg-raised data-[state=open]:bg-raised"
+                    >
+                      {task.assignees.length > 0 ? (
+                        <>
+                          <AvatarStack members={task.assignees} size="xs" max={3} />
+                          <span className="min-w-0 truncate">
+                            {task.assignees.map((m) => m.name).join(", ")}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-text-faint">{t("tasks.people.nobodyElse")}</span>
+                      )}
+                    </button>
+                  </MenuTrigger>
+                  <MenuContent align="start">
+                    <PeopleMenuItems
+                      members={members}
+                      ownerId={task.owner?.id ?? null}
+                      assigneeIds={task.assignees.map((m) => m.id)}
+                      onOwnerChange={(ownerMemberId) => move(task.id, { ownerMemberId })}
+                      onAssigneesChange={(assigneeMemberIds) =>
+                        move(task.id, { assigneeMemberIds })
+                      }
+                    />
+                  </MenuContent>
+                </Menu>
+              </Property>
+            )}
+
+            <Property label={t("detail.property.priority")}>
+              <div className="space-y-1.5">
+                <Select
+                  value={task.priority}
+                  onValueChange={(value) => void save({ id: task.id, priority: value as TaskView["priority"] })}
+                >
+                  <SelectTrigger size="sm" className="w-full">
+                    <span className="flex items-center gap-1.5">
+                      <Dot tone={priorityMeta[task.priority].tone} />
+                      {t(`priority.${task.priority}.label`)}
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TASK_PRIORITIES.map((priority) => (
+                      <SelectItem key={priority} value={priority}>
+                        {t(`priority.${priority}.label`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                {/* An AI or engine suggestion is shown, never applied silently. */}
+                {task.aiSuggestedPriority && task.aiSuggestedPriority !== task.priority && (
+                  <Suggestion
+                    text={t("detail.suggested", {
+                      value: t(`priority.${task.aiSuggestedPriority}.label`),
+                    })}
+                    detail={task.aiPriorityRationale}
+                    onApply={() => void save({ id: task.id, priority: task.aiSuggestedPriority! })}
+                  />
+                )}
+                {!task.aiSuggestedPriority && liveSuggestion && liveSuggestion !== task.priority && (
+                  <Suggestion
+                    text={t("detail.consider", {
+                      value: t(`priority.${liveSuggestion}.label`),
+                    })}
+                    detail={t("detail.considerWhy")}
+                    onApply={() => void save({ id: task.id, priority: liveSuggestion })}
+                  />
+                )}
+              </div>
+            </Property>
+
+            <Property label={t("detail.property.deadline")}>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="date"
+                  value={toDateInputValue(task.dueDate)}
+                  onChange={(event) => void save({ id: task.id, dueDate: event.target.value || null })}
+                  className="h-7 text-xs"
+                />
+                {task.dueDate && (
+                  <span
+                    className={cn(
+                      "shrink-0 text-2xs",
+                      due.overdue ? "font-medium text-danger" : "text-text-faint",
+                    )}
+                  >
+                    {due.text}
+                  </span>
+                )}
+              </div>
+            </Property>
+
+            {spaces.length > 0 && (
+              <Property label={t("spaces.field")}>
+                <Select
+                  value={task.space?.id ?? NO_SPACE}
                   onValueChange={(value) =>
-                    void save({
-                      id: task.id,
-                      pmReviewerMemberId: value === "UNASSIGNED" ? null : value,
-                    })
+                    void save({ id: task.id, spaceId: value === NO_SPACE ? null : value })
                   }
                 >
                   <SelectTrigger size="sm" className="w-full">
                     <span className="flex min-w-0 items-center gap-1.5">
-                      <Avatar member={process.pmReviewer} size="xs" />
-                      <span className="truncate">
-                        {process.pmReviewer?.name ?? t("process.reviewer.unset")}
-                      </span>
+                      {task.space && (
+                        <span
+                          className={cn(
+                            "h-2 w-2 shrink-0 rounded-full",
+                            spaceDot(task.space.colorToken),
+                          )}
+                        />
+                      )}
+                      <span className="truncate">{task.space?.name ?? t("spaces.unfiled")}</span>
                     </span>
                   </SelectTrigger>
                   <SelectContent>
-                    {members.map((member) => (
-                      <SelectItem key={member.id} value={member.id}>
-                        {member.name}
+                    <SelectItem value={NO_SPACE}>{t("spaces.unfiled")}</SelectItem>
+                    {spaces.map((space) => (
+                      <SelectItem key={space.id} value={space.id}>
+                        {space.name}
                       </SelectItem>
                     ))}
-                    <SelectItem value="UNASSIGNED">{t("process.reviewer.sectionDefault")}</SelectItem>
                   </SelectContent>
                 </Select>
               </Property>
-              <Property label={t("process.ceo")}>
-                <Tooltip content={t("process.ceo.hint")}>
-                  <span className="flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-dashed border-line px-2 text-xs text-text-secondary">
-                    <Avatar member={process.ceo} size="xs" />
-                    <span className="truncate">{process.ceo?.name ?? t("process.reviewer.unset")}</span>
-                  </span>
-                </Tooltip>
-              </Property>
-            </>
-          ) : (
-            <Property label={t("detail.property.status")}>
+            )}
+
+            <Property label={t("detail.property.category")}>
               <Select
-                value={task.status}
-                onValueChange={(value) => move(task.id, { status: value as TaskView["status"] })}
+                value={task.category}
+                onValueChange={(value) => void save({ id: task.id, category: value as TaskView["category"] })}
               >
                 <SelectTrigger size="sm" className="w-full">
-                  <span className="flex items-center gap-1.5">
-                    <Dot tone={statusOf(task.status).tone} />
-                    {statusOf(task.status).label}
-                  </span>
+                  {t(`category.${task.category}.label`)}
                 </SelectTrigger>
                 <SelectContent>
-                  {allStatuses.map((status) => (
-                    <SelectItem key={status.key} value={status.key}>
-                      {status.label}
+                  {TASK_CATEGORIES.map((category) => (
+                    <SelectItem key={category} value={category}>
+                      {t(`category.${category}.label`)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </Property>
-          )}
 
-          <Property label={t(process ? "process.author" : "detail.property.assignee")}>
-            <Select
-              value={task.owner?.id ?? "UNASSIGNED"}
-              onValueChange={(value) =>
-                move(task.id, { ownerMemberId: value === "UNASSIGNED" ? null : value })
-              }
-            >
-              <SelectTrigger size="sm" className="w-full">
-                <span className="flex items-center gap-1.5">
-                  <Avatar member={task.owner} size="xs" />
-                  {task.owner?.name ?? t("common.unassigned")}
-                </span>
-              </SelectTrigger>
-              <SelectContent>
-                {members.map((member) => (
-                  <SelectItem key={member.id} value={member.id}>
-                    {member.name}
-                  </SelectItem>
-                ))}
-                <SelectItem value="UNASSIGNED">{t("common.unassigned")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Property>
-
-          {members.length > 1 && (
-            <Property label={t("detail.property.alsoOn")}>
-              <Menu>
-                <MenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2 text-left text-xs text-text transition-colors hover:bg-raised data-[state=open]:bg-raised"
-                  >
-                    {task.assignees.length > 0 ? (
-                      <>
-                        <AvatarStack members={task.assignees} size="xs" max={3} />
-                        <span className="min-w-0 truncate">
-                          {task.assignees.map((m) => m.name).join(", ")}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-text-faint">{t("tasks.people.nobodyElse")}</span>
-                    )}
-                  </button>
-                </MenuTrigger>
-                <MenuContent align="start">
-                  <PeopleMenuItems
-                    members={members}
-                    ownerId={task.owner?.id ?? null}
-                    assigneeIds={task.assignees.map((m) => m.id)}
-                    onOwnerChange={(ownerMemberId) => move(task.id, { ownerMemberId })}
-                    onAssigneesChange={(assigneeMemberIds) =>
-                      move(task.id, { assigneeMemberIds })
-                    }
-                  />
-                </MenuContent>
-              </Menu>
-            </Property>
-          )}
-
-          <Property label={t("detail.property.priority")}>
-            <div className="space-y-1.5">
-              <Select
-                value={task.priority}
-                onValueChange={(value) => void save({ id: task.id, priority: value as TaskView["priority"] })}
-              >
-                <SelectTrigger size="sm" className="w-full">
-                  <span className="flex items-center gap-1.5">
-                    <Dot tone={priorityMeta[task.priority].tone} />
-                    {t(`priority.${task.priority}.label`)}
-                  </span>
-                </SelectTrigger>
-                <SelectContent>
-                  {TASK_PRIORITIES.map((priority) => (
-                    <SelectItem key={priority} value={priority}>
-                      {t(`priority.${priority}.label`)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* An AI or engine suggestion is shown, never applied silently. */}
-              {task.aiSuggestedPriority && task.aiSuggestedPriority !== task.priority && (
-                <Suggestion
-                  text={t("detail.suggested", {
-                    value: t(`priority.${task.aiSuggestedPriority}.label`),
-                  })}
-                  detail={task.aiPriorityRationale}
-                  onApply={() => void save({ id: task.id, priority: task.aiSuggestedPriority! })}
-                />
-              )}
-              {!task.aiSuggestedPriority && liveSuggestion && liveSuggestion !== task.priority && (
-                <Suggestion
-                  text={t("detail.consider", {
-                    value: t(`priority.${liveSuggestion}.label`),
-                  })}
-                  detail={t("detail.considerWhy")}
-                  onApply={() => void save({ id: task.id, priority: liveSuggestion })}
-                />
-              )}
-            </div>
-          </Property>
-
-          <Property label={t("detail.property.deadline")}>
-            <div className="flex items-center gap-2">
-              <Input
-                type="date"
-                value={toDateInputValue(task.dueDate)}
-                onChange={(event) => void save({ id: task.id, dueDate: event.target.value || null })}
-                className="h-7 text-xs"
-              />
-              {task.dueDate && (
-                <span
-                  className={cn(
-                    "shrink-0 text-2xs",
-                    due.overdue ? "font-medium text-danger" : "text-text-faint",
-                  )}
-                >
-                  {due.text}
-                </span>
-              )}
-            </div>
-          </Property>
-
-          {spaces.length > 0 && (
-            <Property label={t("spaces.field")}>
-              <Select
-                value={task.space?.id ?? NO_SPACE}
-                onValueChange={(value) =>
-                  void save({ id: task.id, spaceId: value === NO_SPACE ? null : value })
-                }
-              >
-                <SelectTrigger size="sm" className="w-full">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    {task.space && (
-                      <span
-                        className={cn(
-                          "h-2 w-2 shrink-0 rounded-full",
-                          spaceDot(task.space.colorToken),
-                        )}
-                      />
-                    )}
-                    <span className="truncate">{task.space?.name ?? t("spaces.unfiled")}</span>
-                  </span>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_SPACE}>{t("spaces.unfiled")}</SelectItem>
-                  {spaces.map((space) => (
-                    <SelectItem key={space.id} value={space.id}>
-                      {space.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Property>
-          )}
-
-          <Property label={t("detail.property.category")}>
-            <Select
-              value={task.category}
-              onValueChange={(value) => void save({ id: task.id, category: value as TaskView["category"] })}
-            >
-              <SelectTrigger size="sm" className="w-full">
-                {t(`category.${task.category}.label`)}
-              </SelectTrigger>
-              <SelectContent>
-                {TASK_CATEGORIES.map((category) => (
-                  <SelectItem key={category} value={category}>
-                    {t(`category.${category}.label`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Property>
-
-          {task.labels.length > 0 && (
-            <Property label={t("detail.property.labels")}>
-              <div className="flex flex-wrap gap-1 py-1">
-                {task.labels.map((label) => (
-                  <span
-                    key={label}
-                    className="rounded-[4px] bg-raised px-1.5 py-0.5 text-2xs text-text-muted"
-                  >
-                    {label}
-                  </span>
-                ))}
-              </div>
-            </Property>
-          )}
-        </div>
-
-        <Separator />
-
-        {process ? (
-          <>
-            {/* A process leads with what is reviewed — goal, flow, steps with
-                their screenshots, and the review itself. Its steps are the
-                task's own checklist, drawn as steps of a flow rather than as
-                things to tick. The free-form document follows, for whatever
-                does not fit a block. */}
-            <ProcessBlocks
-              task={task}
-              process={process}
-              onCapturesEscapeChange={processClaimsEscape}
-              onComment={(text) => setCommentAbout({ text, nonce: Date.now() })}
-            />
-            <Separator />
-            <TaskDoc task={task} onCapturesEscapeChange={docClaimsEscape} />
-          </>
-        ) : (
-          <>
-            {/* The task's document: rich text, checklists and screenshots. */}
-            <TaskDoc task={task} onCapturesEscapeChange={docClaimsEscape} />
-
-            {/* The steps inside it. Under the brief, because that is the order the
-                work is read in: what this is, then what it breaks down into. */}
-            <Separator />
-            <TaskSubtasks task={task} onCapturesEscapeChange={subtasksClaimEscape} />
-          </>
-        )}
-
-        {/* Why it ranks where it does */}
-        {task.status !== "COMPLETED" && factors.length > 0 && (
-          <>
-            <Separator />
-            <section className="px-4 py-3.5">
-              <p className="eyebrow mb-2">{t("detail.ranking.heading")}</p>
-              <ul className="space-y-1">
-                {factors.map((factor) => (
-                  <li key={factor.key} className="flex items-center gap-2 text-2xs">
+            {task.labels.length > 0 && (
+              <Property label={t("detail.property.labels")}>
+                <div className="flex flex-wrap gap-1 py-1">
+                  {task.labels.map((label) => (
                     <span
-                      className={cn(
-                        "w-9 shrink-0 text-right tabular-nums",
-                        factor.weight < 0 ? "text-success" : "text-text-faint",
-                      )}
+                      key={label}
+                      className="rounded-[4px] bg-raised px-1.5 py-0.5 text-2xs text-text-muted"
                     >
-                      {factor.weight < 0 ? "↑" : "↓"} {Math.abs(factor.weight)}
+                      {label}
                     </span>
-                    <span className="text-text-secondary">{factorLabel(factor, t)}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-2 text-2xs leading-4 text-text-faint">
-                {t("detail.ranking.note")}
-              </p>
-            </section>
-          </>
-        )}
-
-        {/* Dependencies */}
-        <Separator />
-        <section className="px-4 py-3.5">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="eyebrow">{t("detail.dependencies")}</p>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => setAddingDependency((value) => !value)}
-            >
-              <Plus className="h-3 w-3" />
-              {t("common.add")}
-            </Button>
+                  ))}
+                </div>
+              </Property>
+            )}
           </div>
 
-          {addingDependency && (
-            <DependencyPicker
-              task={task}
-              candidates={tasks}
-              onDone={() => setAddingDependency(false)}
-            />
-          )}
+        </div>
 
-          {task.dependencies.length === 0 && activeDependents.length === 0 && !addingDependency && (
-            <p className="text-2xs text-text-faint">{t("detail.dependencies.empty")}</p>
-          )}
-
-          {task.dependencies.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-2xs text-text-muted">{t("detail.dependencies.waitingOn")}</p>
-              {task.dependencies.map((dependency) => (
-                <div
-                  key={dependency.id}
-                  className="flex items-center gap-2 rounded-md bg-raised px-2 py-1.5"
-                >
-                  <Dot tone={statusOf(dependency.status).tone} />
-                  <span
-                    className={cn(
-                      "min-w-0 flex-1 truncate text-2xs",
-                      dependency.status === "COMPLETED"
-                        ? "text-text-faint line-through"
-                        : "text-text-secondary",
-                    )}
-                  >
-                    {dependency.title}
-                  </span>
-                  <button
-                    onClick={() =>
-                      void removeDependency({
-                        taskId: task.id,
-                        dependsOnTaskId: dependency.id,
-                      }).then((result) => {
-                        if (result.ok) upsertTask(result.data);
-                      })
-                    }
-                    aria-label={t("detail.dependencies.unlink", { title: dependency.title })}
-                    className="shrink-0 rounded p-0.5 text-text-faint hover:text-danger"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
-              {unmet.length > 0 && (
-                <p className="pt-0.5 text-2xs text-warning">
-                  {t("detail.dependencies.unfinished", { count: unmet.length })}
+        <div className="order-3 shrink-0 lg:order-none lg:col-start-2 lg:row-start-2 lg:min-h-0 lg:overflow-y-auto lg:border-l">
+          {/* Why it ranks where it does */}
+          {task.status !== "COMPLETED" && factors.length > 0 && (
+            <>
+              <Separator />
+              <section className="px-4 py-3.5">
+                <p className="eyebrow mb-2">{t("detail.ranking.heading")}</p>
+                <ul className="space-y-1">
+                  {factors.map((factor) => (
+                    <li key={factor.key} className="flex items-center gap-2 text-2xs">
+                      <span
+                        className={cn(
+                          "w-9 shrink-0 text-right tabular-nums",
+                          factor.weight < 0 ? "text-success" : "text-text-faint",
+                        )}
+                      >
+                        {factor.weight < 0 ? "↑" : "↓"} {Math.abs(factor.weight)}
+                      </span>
+                      <span className="text-text-secondary">{factorLabel(factor, t)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-2xs leading-4 text-text-faint">
+                  {t("detail.ranking.note")}
                 </p>
-              )}
-            </div>
+              </section>
+            </>
           )}
 
-          {activeDependents.length > 0 && (
-            <div className="mt-2.5 space-y-1">
-              <p className="flex items-center gap-1 text-2xs text-text-muted">
-                <GitBranch className="h-3 w-3" />
-                {t("detail.dependencies.blocking")}
-              </p>
-              {activeDependents.map((dependent) => (
-                <div
-                  key={dependent.id}
-                  className="flex items-center gap-2 rounded-md bg-raised px-2 py-1.5"
-                >
-                  <Dot tone={statusOf(dependent.status).tone} />
-                  <span className="min-w-0 flex-1 truncate text-2xs text-text-secondary">
-                    {dependent.title}
-                  </span>
-                </div>
-              ))}
+          {/* Dependencies */}
+          <Separator />
+          <section className="px-4 py-3.5">
+            <div className="mb-2 flex items-center justify-between">
+              <p className="eyebrow">{t("detail.dependencies")}</p>
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => setAddingDependency((value) => !value)}
+              >
+                <Plus className="h-3 w-3" />
+                {t("common.add")}
+              </Button>
             </div>
-          )}
-        </section>
 
-        {/* Where it came from */}
-        {(task.sourceMeeting || task.sourceExcerpt) && (
-          <>
-            <Separator />
-            <section className="px-4 py-3.5">
-              <p className="eyebrow mb-2">{t("detail.source.heading")}</p>
-              {task.sourceMeeting && (
-                <Link
-                  href={`/meetings/${task.sourceMeeting.id}`}
-                  className="flex items-center gap-1.5 text-2xs text-accent-bright hover:underline"
-                >
-                  <Link2 className="h-3 w-3" />
-                  {task.sourceMeeting.title}
-                </Link>
-              )}
-              {task.sourceExcerpt && (
-                <blockquote className="mt-2 border-l-2 border-line-accent pl-2.5">
-                  <p className="flex gap-1.5 text-2xs italic leading-5 text-text-muted">
-                    <Quote className="mt-0.5 h-3 w-3 shrink-0" />
-                    {task.sourceExcerpt}
+            {addingDependency && (
+              <DependencyPicker
+                task={task}
+                candidates={tasks}
+                onDone={() => setAddingDependency(false)}
+              />
+            )}
+
+            {task.dependencies.length === 0 && activeDependents.length === 0 && !addingDependency && (
+              <p className="text-2xs text-text-faint">{t("detail.dependencies.empty")}</p>
+            )}
+
+            {task.dependencies.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-2xs text-text-muted">{t("detail.dependencies.waitingOn")}</p>
+                {task.dependencies.map((dependency) => (
+                  <div
+                    key={dependency.id}
+                    className="flex items-center gap-2 rounded-md bg-raised px-2 py-1.5"
+                  >
+                    <Dot tone={statusOf(dependency.status).tone} />
+                    <span
+                      className={cn(
+                        "min-w-0 flex-1 truncate text-2xs",
+                        dependency.status === "COMPLETED"
+                          ? "text-text-faint line-through"
+                          : "text-text-secondary",
+                      )}
+                    >
+                      {dependency.title}
+                    </span>
+                    <button
+                      onClick={() =>
+                        void removeDependency({
+                          taskId: task.id,
+                          dependsOnTaskId: dependency.id,
+                        }).then((result) => {
+                          if (result.ok) upsertTask(result.data);
+                        })
+                      }
+                      aria-label={t("detail.dependencies.unlink", { title: dependency.title })}
+                      className="shrink-0 rounded p-0.5 text-text-faint hover:text-danger"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+                {unmet.length > 0 && (
+                  <p className="pt-0.5 text-2xs text-warning">
+                    {t("detail.dependencies.unfinished", { count: unmet.length })}
                   </p>
-                </blockquote>
-              )}
-              {task.isAiGenerated && (
-                <p className="mt-2 flex items-center gap-1.5 text-2xs text-text-faint">
-                  <Sparkles className="h-3 w-3" />
-                  {t(
-                    task.confirmedByHuman
-                      ? "detail.source.proposedConfirmed"
-                      : "detail.source.proposed",
-                  )}
+                )}
+              </div>
+            )}
+
+            {activeDependents.length > 0 && (
+              <div className="mt-2.5 space-y-1">
+                <p className="flex items-center gap-1 text-2xs text-text-muted">
+                  <GitBranch className="h-3 w-3" />
+                  {t("detail.dependencies.blocking")}
                 </p>
-              )}
-            </section>
-          </>
-        )}
+                {activeDependents.map((dependent) => (
+                  <div
+                    key={dependent.id}
+                    className="flex items-center gap-2 rounded-md bg-raised px-2 py-1.5"
+                  >
+                    <Dot tone={statusOf(dependent.status).tone} />
+                    <span className="min-w-0 flex-1 truncate text-2xs text-text-secondary">
+                      {dependent.title}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
-        {/* The conversation on this task */}
-        <Separator />
-        <Discussion task={task} about={commentAbout} />
+          {/* Where it came from */}
+          {(task.sourceMeeting || task.sourceExcerpt) && (
+            <>
+              <Separator />
+              <section className="px-4 py-3.5">
+                <p className="eyebrow mb-2">{t("detail.source.heading")}</p>
+                {task.sourceMeeting && (
+                  <Link
+                    href={`/meetings/${task.sourceMeeting.id}`}
+                    className="flex items-center gap-1.5 text-2xs text-accent-bright hover:underline"
+                  >
+                    <Link2 className="h-3 w-3" />
+                    {task.sourceMeeting.title}
+                  </Link>
+                )}
+                {task.sourceExcerpt && (
+                  <blockquote className="mt-2 border-l-2 border-line-accent pl-2.5">
+                    <p className="flex gap-1.5 text-2xs italic leading-5 text-text-muted">
+                      <Quote className="mt-0.5 h-3 w-3 shrink-0" />
+                      {task.sourceExcerpt}
+                    </p>
+                  </blockquote>
+                )}
+                {task.isAiGenerated && (
+                  <p className="mt-2 flex items-center gap-1.5 text-2xs text-text-faint">
+                    <Sparkles className="h-3 w-3" />
+                    {t(
+                      task.confirmedByHuman
+                        ? "detail.source.proposedConfirmed"
+                        : "detail.source.proposed",
+                    )}
+                  </p>
+                )}
+              </section>
+            </>
+          )}
 
-        <div className="px-4 pb-5 pt-1 text-2xs text-text-faint">
-          {t("detail.lastUpdated", { when: f.dateTime(task.updatedAt, now) })}
+          <div className="px-4 pb-5 pt-1 text-2xs text-text-faint">
+            {t("detail.lastUpdated", { when: f.dateTime(task.updatedAt, now) })}
+          </div>
         </div>
       </div>
 

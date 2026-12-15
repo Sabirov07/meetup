@@ -5,6 +5,7 @@ import { toMemberSummary } from "@/backend/auth/guards";
 import type { CommentKind, TaskView } from "@/shared/domain/types";
 import type { Advice } from "@/shared/domain/sketch";
 import {
+  isDormantProcess,
   processFields,
   subtaskSelect,
   taskSpaceSelect,
@@ -137,6 +138,7 @@ export function toTaskView(row: TaskRow): TaskView {
     dependents: row.dependents.map((d) => d.task),
     subtasks: row.subtasks.map((subtask) => toSubtaskRef(subtask, toMemberSummary)),
     process: toProcessView(row, row.space, toMemberSummary),
+    dormantProcess: isDormantProcess(row, row.space),
     commentCount: row._count.comments,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

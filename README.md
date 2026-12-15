@@ -194,7 +194,7 @@ it. **Sections** are the fix: named areas of the same workspace — *ФРОНТ*
   optional line about what belongs in it, and a colour from the same six the
   avatars use. Anyone in the workspace can make, rename and recolour them.
 - **File work into one** from the section picker in the task form, or from
-  *Section* in the task drawer. A task started from a section's own board
+  *Section* in the open task. A task started from a section's own board
   arrives already filed under it.
 - **Read them anywhere.** Each section is a row in the sidebar with its own
   open count, a dot on every task row, and a facet in the filter bar — so
@@ -217,8 +217,11 @@ over three places: its flow in a flowchart, what was learned in the library,
 the argument in a task. A **process section** puts it on one page.
 
 Switch **Process section** on in a section's settings and name its two
-reviewers. Every task filed there is then the same task page with four more
-blocks, and nothing is duplicated to get them:
+reviewers. A task that already carries a goal and a flow but sits in an
+ordinary section says so when it is opened, and offers the same switch there;
+the PM reviewer and the CEO can be picked from the task as well. Every task
+filed in a process section is then the same task page with four more blocks,
+and nothing is duplicated to get them:
 
 - **Goal** — two or three lines: what this solves, and why.
 - **Flow** — an ordinary flowchart, drawn inside the task. Draw it from the

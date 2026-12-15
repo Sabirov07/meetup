@@ -150,6 +150,11 @@ function approval(at: Date | null, by: MemberRow | null, toMember: ToMember): Pr
   return at ? { by: by ? toMember(by) : null, at: at.toISOString() } : null;
 }
 
+/** True when a task has process content that its section keeps hidden. */
+export function isDormantProcess(row: ProcessRow, space: TaskSpaceRow | null): boolean {
+  return !space?.isProcess && Boolean(row.goal?.trim() || row.flowchart);
+}
+
 /** Null for a task outside a process section: its blocks are hidden there. */
 export function toProcessView(
   row: ProcessRow,

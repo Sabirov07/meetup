@@ -27,6 +27,7 @@ import type { TaskView } from "@/shared/domain/types";
 import { normaliseOrigin } from "@/shared/origin";
 import { STAGE_NAME, STEP_ACTORS, stageOf } from "@/shared/domain/process";
 import {
+  isDormantProcess,
   processFields,
   subtaskSelect,
   taskSpaceSelect,
@@ -159,6 +160,7 @@ export async function loadTasks(workspaceId: string, where: Record<string, unkno
     ...row,
     space: toSpaceRef(row.space),
     process: toProcessView(row, row.space, member),
+    dormantProcess: isDormantProcess(row, row.space),
     owner: row.owner ? member(row.owner) : null,
     assignees: row.assignees.map((a) => member(a.member)).filter((m) => m.id !== row.owner?.id),
     creator: row.creator ? member(row.creator) : null,
