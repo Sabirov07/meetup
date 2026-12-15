@@ -5,7 +5,7 @@ tell you what to work on. It talks to the same Postgres database as the app
 (`DATABASE_URL` from `.env.local`) and ranks work with the app's own Smart
 priority, so its answers agree with the board.
 
-Everything the app does, Claude can do — 30 tools, one file per area under
+Everything the app does, Claude can do — 33 tools, one file per area under
 `src/backend/mcp/tools/`:
 
 | Area | Tools |
@@ -13,7 +13,8 @@ Everything the app does, Claude can do — 30 tools, one file per area under
 | Workspace | `list_workspaces` (members, sections, statuses), `manage_section`, `manage_status` |
 | Analysis | `analyze_workspace`, `what_should_i_do_next`, `list_tasks` |
 | Tasks | `get_task`, `create_task`, `update_task`, `delete_task`, `link_tasks` (dependencies) |
-| Steps | `add_steps`, `update_step` (tick, rename, reassign, delete) |
+| Steps | `add_steps`, `update_step` (tick, rename, reassign, delete; for a process also who performs it and which flow box it is) |
+| Processes | `create_process` (task, goal, flowchart and linked steps in one call, as a Draft), `attach_step_screenshot` (mock or real, with a caption), `request_review` (flow, PM or CEO) |
 | Discussion | `add_comment` (with @mentions), `manage_comment` (edit, delete) |
 | Library | `list_pages`, `get_page`, `create_page`, `update_page`, `delete_page` |
 | Flowcharts | `list_flowcharts`, `get_flowchart`, `create_flowchart`, `edit_flowchart`, `delete_flowchart` |
@@ -22,6 +23,28 @@ Everything the app does, Claude can do — 30 tools, one file per area under
 Flowcharts are drawn from boxes and arrows alone: the server lays them out
 top to bottom, with a decision's branches side by side, so Claude never has
 to think in pixels.
+
+### Process tasks
+
+Claude can draft a whole process and keep it up to date as the team comments:
+
+1. `create_process` — title, goal and steps (each with who performs it). It
+   draws the flow left to right, ties each step to its box, files the task in
+   the workspace's process section (creating *Processes* if there is none) and
+   leaves it as a **Draft**.
+2. `attach_step_screenshot` — mock screens before the build, real ones after.
+   Over stdio the image is a `path` on this machine; over the HTTP connector
+   it is `imageBase64`. The type is read from the bytes, never from a name.
+3. `request_review` — hands it to the PM (`flow`, then `pm`) or back to the
+   CEO (`ceo`), and says who it now waits on.
+4. `get_task` — returns the goal, the flow, every step with its screenshots,
+   who approved what, and what the task still needs before each review.
+
+**Approval stays human.** There is no tool that approves, and `update_task`
+refuses to change the status of a process. The connector acts as the
+configured member and is held to that member's role: it can change a process
+only if they are its author or PM reviewer, and editing a flow that was
+already agreed sends the task back to flow review, exactly as in the app.
 
 Left in the app on purpose: team membership and invites, creating a Google
 Meet (needs your own Google sign-in), and analysing a transcript into

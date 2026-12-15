@@ -11,7 +11,17 @@ import {
   STATUS_TONES,
 } from "@/shared/domain/statuses";
 import { ACCENT_TOKENS } from "@/shared/domain/types";
-import { actorFor, json, logAll, resolveSection, resolveWorkspace, statusNames, workspaceArg } from "../context";
+import { applyProcessFlag } from "@/backend/process/sections";
+import {
+  actorFor,
+  json,
+  logAll,
+  resolveMember,
+  resolveSection,
+  resolveWorkspace,
+  statusNames,
+  workspaceArg,
+} from "../context";
 
 const SECTION_NAME_MAX = 60;
 const SECTION_DESCRIPTION_MAX = 200;
@@ -31,7 +41,16 @@ export function registerWorkspaceTools(server: McpServer) {
           name: true,
           members: { select: { id: true, jobTitle: true, user: { select: { name: true, email: true } } } },
           spaces: {
-            select: { id: true, name: true, colorToken: true, description: true, _count: { select: { tasks: true } } },
+            select: {
+              id: true,
+              name: true,
+              colorToken: true,
+              description: true,
+              isProcess: true,
+              pmReviewer: { select: { user: { select: { name: true } } } },
+              ceo: { select: { user: { select: { name: true } } } },
+              _count: { select: { tasks: true } },
+            },
             orderBy: { position: "asc" },
           },
           taskStatuses: { select: { id: true, key: true, label: true, tone: true, builtin: true }, orderBy: { position: "asc" } },
@@ -50,6 +69,15 @@ export function registerWorkspaceTools(server: McpServer) {
             color: s.colorToken,
             description: s.description,
             tasks: s._count.tasks,
+            // A process section: its tasks hold a goal, a flow, screenshots
+            // and review gates, and these two people open the gates.
+            ...(s.isProcess
+              ? {
+                  process: true,
+                  pmReviewer: s.pmReviewer?.user.name ?? null,
+                  ceo: s.ceo?.user.name ?? null,
+                }
+              : {}),
           })),
           statuses: w.taskStatuses.map((s) => ({
             id: s.id,
@@ -67,7 +95,7 @@ export function registerWorkspaceTools(server: McpServer) {
     "manage_section",
     {
       description:
-        "Create, rename/recolour/describe, or delete a section (a named area of the board such as Front end). Deleting a section never deletes its tasks — they move to No section.",
+        "Create, rename/recolour/describe, or delete a section (a named area of the board such as Front end). Deleting a section never deletes its tasks — they move to No section. A section can be made a process section (process: true): its tasks then show a goal, a flow, steps with screenshots and a review, and move through Draft, Flow review, Building, PM review, CEO review and Done; pmReviewer and ceo name who opens its gates. Those three are an administrator's to set.",
       inputSchema: {
         action: z.enum(["create", "update", "delete"]),
         workspace: workspaceArg,
@@ -75,11 +103,34 @@ export function registerWorkspaceTools(server: McpServer) {
         name: z.string().trim().min(1).max(SECTION_NAME_MAX).optional().describe("Required for create; renames on update."),
         color: z.enum(ACCENT_TOKENS).optional(),
         description: z.string().trim().max(SECTION_DESCRIPTION_MAX).optional().describe('One line about what belongs here; "" clears it.'),
+        process: z
+          .boolean()
+          .optional()
+          .describe("Make this a process section, or turn that off. Open tasks become Drafts when it is turned on; tasks in a review stage go back to To do when it is turned off."),
+        pmReviewer: z
+          .string()
+          .optional()
+          .describe('Who reviews this section\'s process tasks by default: member name, email or id; "none" clears.'),
+        ceo: z
+          .string()
+          .optional()
+          .describe('Who gives the final approval on this section\'s process tasks; "none" clears.'),
       },
     },
     async (args) => {
       const ws = await resolveWorkspace(args.workspace);
       const actor = await actorFor(ws.id);
+
+      // Naming who can approve is deciding who can approve.
+      const touchesProcess =
+        args.process !== undefined || args.pmReviewer !== undefined || args.ceo !== undefined;
+      if (touchesProcess && actor.role !== "ADMINISTRATOR") {
+        throw new Error("Only an administrator can make a section a process section or choose its reviewers.");
+      }
+      const reviewer = async (ref: string | undefined) =>
+        ref === undefined ? undefined : ref.toLowerCase() === "none" ? null : (await resolveMember(ws.id, ref)).id;
+      const pmReviewerMemberId = await reviewer(args.pmReviewer);
+      const ceoMemberId = await reviewer(args.ceo);
       // Checked up front: the unique index would refuse it anyway, but with a database error rather than a sentence.
       const assertNameFree = async (name: string, exceptId?: string) => {
         const clash = await db.space.findFirst({
@@ -105,13 +156,24 @@ export function registerWorkspaceTools(server: McpServer) {
             description: args.description || null,
             position: (last?.position ?? 0) + SECTION_POSITION_STEP,
             createdByMemberId: actor.id,
+            pmReviewerMemberId: pmReviewerMemberId ?? null,
+            ceoMemberId: ceoMemberId ?? null,
           },
           select: { id: true, name: true },
         });
+        if (args.process) {
+          await applyProcessFlag({ spaceId: created.id, workspaceId: ws.id, isProcess: true });
+        }
         await logAll(ws.id, actor.id, {}, [
-          { type: "SPACE_CREATED", summary: `created the “${args.name}” section`, metadata: { space: args.name } },
+          {
+            type: "SPACE_CREATED",
+            summary: args.process
+              ? `created the “${args.name}” process section`
+              : `created the “${args.name}” section`,
+            metadata: { space: args.name },
+          },
         ]);
-        return json({ created: true, section: created });
+        return json({ created: true, section: created, process: Boolean(args.process) });
       }
 
       if (!args.section) throw new Error(`Say which section to ${args.action}.`);
@@ -131,18 +193,39 @@ export function registerWorkspaceTools(server: McpServer) {
       if (args.name !== undefined) data.name = args.name;
       if (args.color !== undefined) data.colorToken = args.color;
       if (args.description !== undefined) data.description = args.description || null;
-      if (Object.keys(data).length === 0) return json({ changed: false, message: "Nothing to change." });
+      if (pmReviewerMemberId !== undefined) data.pmReviewerMemberId = pmReviewerMemberId;
+      if (ceoMemberId !== undefined) data.ceoMemberId = ceoMemberId;
+      const wasProcess =
+        (await db.space.findUnique({ where: { id: before.id }, select: { isProcess: true } }))?.isProcess ?? false;
+      const flagChanged = args.process !== undefined && args.process !== wasProcess;
+      if (Object.keys(data).length === 0 && !flagChanged) {
+        return json({ changed: false, message: "Nothing to change." });
+      }
       if (args.name !== undefined) await assertNameFree(args.name, before.id);
-      await db.space.update({ where: { id: before.id }, data });
+      if (Object.keys(data).length > 0) await db.space.update({ where: { id: before.id }, data });
+      // The flag is written together with what it does to the tasks inside.
+      const moved = flagChanged
+        ? await applyProcessFlag({ spaceId: before.id, workspaceId: ws.id, isProcess: args.process! })
+        : null;
       const renamed = args.name !== undefined && args.name !== before.name;
       await logAll(ws.id, actor.id, {}, [
         {
           type: "SPACE_UPDATED",
-          summary: renamed ? `renamed “${before.name}” to “${args.name}”` : `updated the “${before.name}” section`,
+          summary: renamed
+            ? `renamed “${before.name}” to “${args.name}”`
+            : flagChanged
+              ? args.process
+                ? `made “${before.name}” a process section`
+                : `turned the process blocks off for “${before.name}”`
+              : `updated the “${before.name}” section`,
           metadata: { space: args.name ?? before.name },
         },
       ]);
-      return json({ changed: true, section: args.name ?? before.name });
+      return json({
+        changed: true,
+        section: args.name ?? before.name,
+        ...(moved ? { process: args.process, tasksWhoseStatusChanged: moved.movedTasks } : {}),
+      });
     },
   );
 

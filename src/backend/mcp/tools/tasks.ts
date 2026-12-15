@@ -5,12 +5,28 @@ import { z } from "zod";
 import { db } from "@/backend/db";
 import { daysUntil, isOverdue, sortTasks, unmetDependencies } from "@/shared/domain/priority";
 import { buildRecommendations } from "@/shared/domain/recommendations";
+import { parseFlowchartDocument } from "@/shared/domain/flowchart";
 import { mentionsIn } from "@/shared/domain/mentions";
 import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtasks";
 import { TASK_CATEGORIES, TASK_PRIORITIES, type TaskView } from "@/shared/domain/types";
 import {
+  GOAL_MAX,
+  STAGE_NAME,
+  STAGE_STATUS,
+  actionFitsStage,
+  flowReviewGaps,
+  isProcessStatus,
+  linkableNodes,
+  stageOf,
+  stepsWithoutRealScreenshot,
+} from "@/shared/domain/process";
+import { ProcessError, assertCanEdit, assertCanEditTask, loadProcessTask } from "@/backend/process/access";
+import { afterFlowSwapped } from "@/backend/process/flow";
+import { deleteStepScreenshots } from "@/backend/process/screenshots";
+import {
   DAY_MS,
   STALE_DAYS,
+  actorArg,
   actorFor,
   brief,
   findTask,
@@ -23,9 +39,10 @@ import {
   resolveMember,
   resolveSection,
   resolveStatus,
+  normaliseStep,
   resolveWorkspace,
+  richStepsArg,
   statusNames,
-  stepsArg,
   t,
   taskBrief,
   titleArg,
@@ -35,6 +52,75 @@ import {
 
 /** The app's own ceiling on one discussion message. */
 const COMMENT_MAX = 4000;
+
+/**
+ * Refuses a step tied to a box that is not in the task's flow. A stale id
+ * would leave the step pointing at nothing, and the flow's box unclickable.
+ */
+function assertBoxesExist(
+  document: unknown,
+  steps: { flowNodeId: string | null }[],
+): void {
+  const wanted = steps.map((step) => step.flowNodeId).filter((id): id is string => Boolean(id));
+  if (wanted.length === 0) return;
+  if (!document) throw new Error("This task has no flowchart yet, so a step cannot be tied to a box.");
+  const boxes = linkableNodes(parseFlowchartDocument(document));
+  const missing = wanted.find((id) => !boxes.some((box) => box.id === id));
+  if (missing) {
+    throw new Error(
+      `No box "${missing}" in this task's flow. Boxes: ${boxes.map((box) => `${box.id} (${box.label})`).join(", ")}.`,
+    );
+  }
+}
+
+/** A process task's goal, flow and review, as Claude reads them. Null for an ordinary task. */
+function describeProcess(task: TaskView) {
+  const process = task.process;
+  if (!process) return null;
+  const stage = stageOf(task.status) ?? "DRAFT";
+  const when = (approval: { by: { name: string } | null; at: string } | null) =>
+    approval ? { by: approval.by?.name ?? null, at: approval.at.slice(0, 16) } : null;
+  const label = new Map((process.flow?.document.nodes ?? []).map((node) => [node.id, node.label]));
+
+  return {
+    stage: STAGE_NAME[stage],
+    goal: process.goal,
+    author: (task.owner ?? task.creator)?.name ?? null,
+    pmReviewer: process.pmReviewer?.name ?? null,
+    ceo: process.ceo?.name ?? null,
+    approvals: {
+      flow: when(process.flowApproval),
+      pm: when(process.pmApproval),
+      ceo: when(process.ceoApproval),
+    },
+    flow: process.flow
+      ? {
+          flowchartId: process.flow.id,
+          boxes: process.flow.document.nodes.map((node) => ({
+            id: node.id,
+            kind: node.kind,
+            label: node.label,
+            step: task.subtasks.findIndex((s) => s.flowNodeId === node.id) + 1 || null,
+          })),
+          arrows: process.flow.document.edges.map(
+            (edge) =>
+              `${label.get(edge.from)} →${edge.label ? ` [${edge.label}]` : ""} ${label.get(edge.to)}`,
+          ),
+        }
+      : null,
+    // What stands between this task and each review, so Claude can say what
+    // is missing before asking for one.
+    stillNeeds: {
+      beforeFlowReview: flowReviewGaps({
+        goal: process.goal,
+        hasFlow: (process.flow?.document.nodes.length ?? 0) > 0,
+        stepCount: task.subtasks.length,
+      }),
+      stepsWithoutRealScreenshot: stepsWithoutRealScreenshot(task.subtasks).map((s) => s.title),
+    },
+    libraryPageId: process.knowledgeDocId,
+  };
+}
 
 export function registerTaskTools(server: McpServer) {
   server.registerTool(
@@ -95,7 +181,8 @@ export function registerTaskTools(server: McpServer) {
   server.registerTool(
     "get_task",
     {
-      description: "Everything about one task: its document, steps, dependencies, discussion and recent history.",
+      description:
+        "Everything about one task: its document, steps, dependencies, discussion and recent history. For a process task also its goal, its flow (boxes and arrows), each step's actor, flow box and screenshots, and where it stands in review: who approved what, and what it still needs.",
       inputSchema: { taskId: z.string() },
     },
     async ({ taskId }) => {
@@ -126,7 +213,22 @@ export function registerTaskTools(server: McpServer) {
         createdAt: task.createdAt,
         fromMeeting: task.sourceMeeting?.title ?? null,
         document: task.description,
-        steps: task.subtasks.map((s) => ({ id: s.id, title: s.title, done: s.done, assignee: s.assignee?.name ?? null })),
+        process: describeProcess(task),
+        steps: task.subtasks.map((s, index) => ({
+          id: s.id,
+          number: index + 1,
+          title: s.title,
+          done: s.done,
+          assignee: s.assignee?.name ?? null,
+          actor: s.actor?.toLowerCase() ?? null,
+          flowNodeId: s.flowNodeId,
+          screenshots: s.screenshots.map((shot) => ({
+            id: shot.id,
+            kind: shot.kind.toLowerCase(),
+            caption: shot.caption,
+            url: shot.url,
+          })),
+        })),
         discussion: comments.map((c) => ({
           id: c.id,
           by: c.kind === "AI_ANSWER" ? "assistant" : (c.author?.user.name ?? "someone"),
@@ -242,7 +344,7 @@ export function registerTaskTools(server: McpServer) {
     "create_task",
     {
       description:
-        "Create a task, optionally with a document, owner, people on it, section, deadline and steps. Recorded in the activity feed as the configured member. Check list_workspaces for member and section names first.",
+        "Create a task, optionally with a document, owner, people on it, section, deadline and steps. Recorded in the activity feed as the configured member. Check list_workspaces for member and section names first. A task filed in a process section starts as a Draft whatever status is passed, and may carry a goal and a flowchart; to draft a whole process with its flow and linked steps in one call, use create_process.",
       inputSchema: {
         workspace: workspaceArg,
         title: titleArg,
@@ -256,7 +358,19 @@ export function registerTaskTools(server: McpServer) {
         labels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
         dueDate: z.string().optional().describe("yyyy-MM-dd."),
         estimateMinutes: z.number().int().positive().max(100_000).optional(),
-        steps: stepsArg.optional().describe("Checklist steps, in the order they are worked down."),
+        steps: richStepsArg
+          .optional()
+          .describe("Steps, in order: plain titles, or { title, actor, flowNodeId } for a process."),
+        goal: z
+          .string()
+          .trim()
+          .max(GOAL_MAX)
+          .optional()
+          .describe("For a process task: two or three lines on what it solves and why."),
+        flowchartId: z
+          .string()
+          .optional()
+          .describe("For a process task: the flowchart drawn inside it (from create_flowchart)."),
       },
     },
     async (args) => {
@@ -269,8 +383,30 @@ export function registerTaskTools(server: McpServer) {
         : null;
       const assignees = await resolveAssignees(ws.id, args.assignees ?? [], owner?.id ?? null);
       const section = args.section ? await resolveSection(ws.id, args.section) : null;
-      const status = args.status ? resolveStatus(await statusNames(ws.id), args.status) : "TODO";
-      const steps = args.steps ?? [];
+      const space = section
+        ? await db.space.findUnique({
+            where: { id: section.id },
+            select: { isProcess: true, pmReviewerMemberId: true },
+          })
+        : null;
+      const isProcess = space?.isProcess ?? false;
+      // A process is not given a status: it starts as a draft and moves when
+      // its reviewers open each gate.
+      const requested = args.status ? resolveStatus(await statusNames(ws.id), args.status) : "TODO";
+      if (!isProcess && isProcessStatus(requested)) {
+        throw new Error("That status is a review stage, and only a task in a process section can be in one.");
+      }
+      const status = isProcess ? STAGE_STATUS.DRAFT : requested;
+      const steps = (args.steps ?? []).map(normaliseStep);
+
+      const flow = args.flowchartId
+        ? await db.flowchart.findFirst({
+            where: { id: args.flowchartId, workspaceId: ws.id },
+            select: { id: true, document: true },
+          })
+        : null;
+      if (args.flowchartId && !flow) throw new Error(`No flowchart ${args.flowchartId} in this workspace.`);
+      assertBoxesExist(flow?.document, steps);
 
       const created = await db.task.create({
         data: {
@@ -287,10 +423,20 @@ export function registerTaskTools(server: McpServer) {
           labels: args.labels ?? [],
           dueDate: args.dueDate ? parseDue(args.dueDate) : null,
           estimateMinutes: args.estimateMinutes ?? null,
+          goal: args.goal?.trim() || null,
+          flowchartId: flow?.id ?? null,
+          pmReviewerMemberId: isProcess ? (space?.pmReviewerMemberId ?? null) : null,
           // A person asked for it, through Claude: a commitment, not a proposal.
           confirmedByHuman: true,
           completedAt: status === "COMPLETED" ? new Date() : null,
-          subtasks: { create: steps.map((title, index) => ({ title, position: (index + 1) * 100 })) },
+          subtasks: {
+            create: steps.map((step, index) => ({
+              title: step.title,
+              actor: step.actor,
+              flowNodeId: step.flowNodeId,
+              position: (index + 1) * 100,
+            })),
+          },
         },
         select: { id: true },
       });
@@ -309,7 +455,7 @@ export function registerTaskTools(server: McpServer) {
     "update_task",
     {
       description:
-        "Change any field of a task: title, document, status, priority, owner, people on it, section, labels, deadline. Only the fields passed change. Recorded in the activity feed as the configured member.",
+        "Change any field of a task: title, document, status, priority, owner, people on it, section, labels, deadline — and, for a process task, its goal, flowchart and PM reviewer. Only the fields passed change. Recorded in the activity feed as the configured member. The status of a process task cannot be set here: it moves through its review (request_review), and approvals are given by people in the app. A process's goal, flow and reviewer are its author's and PM reviewer's to change.",
       inputSchema: {
         taskId: z.string(),
         title: titleArg.optional(),
@@ -322,6 +468,15 @@ export function registerTaskTools(server: McpServer) {
         section: z.string().optional().describe('Section name, or "none".'),
         labels: z.array(z.string().trim().min(1).max(40)).max(20).optional().describe("Replaces the labels."),
         dueDate: z.string().optional().describe('yyyy-MM-dd, or "none" to clear.'),
+        goal: z.string().trim().max(GOAL_MAX).optional().describe('A process\'s goal; "" clears it.'),
+        flowchartId: z
+          .string()
+          .optional()
+          .describe('The flowchart drawn inside a process task, or "none". Changing it after the flow was agreed sends the task back to flow review.'),
+        pmReviewer: z
+          .string()
+          .optional()
+          .describe('The one PM who reviews a process task: member name, email or id; "none" for the section\'s default.'),
       },
     },
     async (args) => {
@@ -330,6 +485,27 @@ export function registerTaskTools(server: McpServer) {
       const data: Record<string, unknown> = {};
       const entries: Entry[] = [];
       const title = before.title;
+
+      // The same rules the app's own action applies; see `updateTask`.
+      const process = await loadProcessTask(before.id, before.workspaceId);
+      if (!process) throw new Error(`No task ${args.taskId}.`);
+      const sectionAfter =
+        args.section !== undefined ? await resolveSection(before.workspaceId, args.section) : undefined;
+      const moving = sectionAfter !== undefined && (sectionAfter?.id ?? null) !== before.spaceId;
+      const spaceAfter =
+        moving && sectionAfter
+          ? await db.space.findUnique({
+              where: { id: sectionAfter.id },
+              select: { isProcess: true, pmReviewerMemberId: true },
+            })
+          : null;
+      const processAfter = moving ? (spaceAfter?.isProcess ?? false) : process.isProcess;
+      const touchesContent =
+        args.goal !== undefined || args.flowchartId !== undefined || args.pmReviewer !== undefined;
+      if (process.isProcess && (touchesContent || moving)) assertCanEdit(process, actor.id);
+      if (args.status !== undefined && (process.isProcess || processAfter)) {
+        throw new ProcessError("errors.process.statusByGate");
+      }
 
       if (args.title !== undefined && args.title !== before.title) {
         data.title = args.title;
@@ -342,6 +518,9 @@ export function registerTaskTools(server: McpServer) {
       if (args.status !== undefined) {
         const statuses = await statusNames(before.workspaceId);
         const key = resolveStatus(statuses, args.status);
+        if (isProcessStatus(key)) {
+          throw new Error("That status is a review stage, and only a task in a process section can be in one.");
+        }
         if (key !== before.status) {
           data.status = key;
           data.completedAt = key === "COMPLETED" ? new Date() : null;
@@ -403,8 +582,63 @@ export function registerTaskTools(server: McpServer) {
         });
       }
 
+      if (args.goal !== undefined && (args.goal.trim() || null) !== process.goal) {
+        data.goal = args.goal.trim() || null;
+        entries.push({ type: "TASK_UPDATED", summary: `edited the goal of “${title}”` });
+      }
+      let flowSwapped = false;
+      if (args.flowchartId !== undefined) {
+        const next = args.flowchartId.toLowerCase() === "none" ? null : args.flowchartId;
+        if (next) {
+          const chart = await db.flowchart.findFirst({
+            where: { id: next, workspaceId: before.workspaceId },
+            select: { id: true },
+          });
+          if (!chart) throw new Error(`No flowchart ${next} in this workspace.`);
+        }
+        if (next !== process.flowchartId) {
+          data.flowchartId = next;
+          flowSwapped = true;
+          entries.push({
+            type: "TASK_UPDATED",
+            summary: next ? `attached a flow to “${title}”` : `removed the flow from “${title}”`,
+            metadata: { field: "flowchart", from: process.flowchartId, to: next },
+          });
+        }
+      }
+      if (args.pmReviewer !== undefined) {
+        const next =
+          args.pmReviewer.toLowerCase() === "none"
+            ? null
+            : await resolveMember(before.workspaceId, args.pmReviewer);
+        if ((next?.id ?? null) !== process.pmReviewerMemberId) {
+          data.pmReviewerMemberId = next?.id ?? null;
+          entries.push({
+            type: "TASK_UPDATED",
+            summary: next
+              ? `made ${next.user.name} the PM reviewer of “${title}”`
+              : `cleared the PM reviewer of “${title}”`,
+            metadata: { field: "pmReviewer", from: process.pmReviewerMemberId, to: next?.id ?? null },
+          });
+        }
+      }
+
+      if (moving && processAfter && !process.isProcess) {
+        // Filed into a process section: it is a draft, reviewed by that
+        // section's PM unless the task already names one.
+        data.status = STAGE_STATUS.DRAFT;
+        data.completedAt = null;
+        if (!process.pmReviewerMemberId && args.pmReviewer === undefined) {
+          data.pmReviewerMemberId = spaceAfter?.pmReviewerMemberId ?? null;
+        }
+      } else if (moving && !processAfter && isProcessStatus(before.status)) {
+        // Taken out of one: a review stage means nothing on an ordinary board.
+        data.status = "TODO";
+        data.completedAt = null;
+      }
+
       if (args.section !== undefined) {
-        const section = await resolveSection(before.workspaceId, args.section);
+        const section = sectionAfter ?? null;
         if ((section?.id ?? null) !== before.spaceId) {
           data.spaceId = section?.id ?? null;
           entries.push({
@@ -437,7 +671,19 @@ export function registerTaskTools(server: McpServer) {
       // A person touched it, so it is a confirmed commitment and the review has happened.
       await db.task.update({ where: { id: before.id }, data: { ...data, confirmedByHuman: true, needsReview: false } });
       await logAll(before.workspaceId, actor.id, { taskId: before.id }, entries);
-      return json({ changed: true, as: actor.user.name, did: entries.map((e) => e.summary), task: await taskBrief(before.workspaceId, before.id) });
+      // A different flow is a changed flow: what was agreed on the old one is
+      // agreed again.
+      const reopened =
+        flowSwapped && processAfter && process.stage && actionFitsStage("REOPEN", process.stage)
+          ? await afterFlowSwapped({ taskId: before.id, actorMemberId: actor.id })
+          : [];
+      return json({
+        changed: true,
+        as: actor.user.name,
+        did: entries.map((e) => e.summary),
+        ...(reopened.length > 0 ? { backInFlowReview: true } : {}),
+        task: await taskBrief(before.workspaceId, before.id),
+      });
     },
   );
 
@@ -451,6 +697,8 @@ export function registerTaskTools(server: McpServer) {
     async ({ taskId }) => {
       const task = await findTask(taskId);
       const actor = await actorFor(task.workspaceId);
+      // A process is its author's and its PM reviewer's to delete.
+      await assertCanEditTask(task.id, task.workspaceId, actor.id);
       await db.task.delete({ where: { id: task.id } });
       // No taskId on the entry: the row is gone and the foreign key would cascade it away.
       await logAll(task.workspaceId, actor.id, {}, [{ type: "TASK_DELETED", summary: `deleted “${task.title}”` }]);
@@ -461,29 +709,43 @@ export function registerTaskTools(server: McpServer) {
   server.registerTool(
     "add_steps",
     {
-      description: "Add checklist steps to the end of a task's list.",
+      description:
+        "Add steps to the end of a task's list. Each is a plain title, or { title, actor, flowNodeId } for a process task: actor is who performs it (client, supplier, admin, system) and flowNodeId is the box in the task's flowchart it describes.",
       inputSchema: {
         taskId: z.string(),
-        steps: stepsArg.min(1),
+        steps: richStepsArg.min(1),
         assignee: z.string().optional().describe("Who does these steps, when not the task's owner."),
       },
     },
     async (args) => {
       const task = await findTask(args.taskId);
       const actor = await actorFor(task.workspaceId);
+      const process = await assertCanEditTask(task.id, task.workspaceId, actor.id);
+      const steps = args.steps.map(normaliseStep);
+      assertBoxesExist(process.flowchart?.document, steps);
       const assignee = args.assignee ? await resolveMember(task.workspaceId, args.assignee) : null;
       const existing = await db.subtask.aggregate({
         where: { taskId: task.id },
         _count: { _all: true },
         _max: { position: true },
       });
-      const accepted = args.steps.slice(0, Math.max(0, MAX_SUBTASKS_PER_TASK - existing._count._all));
+      const accepted = steps.slice(0, Math.max(0, MAX_SUBTASKS_PER_TASK - existing._count._all));
       if (accepted.length === 0) throw new Error(`A task holds at most ${MAX_SUBTASKS_PER_TASK} steps.`);
       const base = existing._max.position ?? 0;
+      // One step per box: a box named here is taken from whichever step had it.
+      const claimed = accepted.map((step) => step.flowNodeId).filter((id): id is string => Boolean(id));
+      if (claimed.length > 0) {
+        await db.subtask.updateMany({
+          where: { taskId: task.id, flowNodeId: { in: claimed } },
+          data: { flowNodeId: null },
+        });
+      }
       await db.subtask.createMany({
-        data: accepted.map((title, index) => ({
+        data: accepted.map((step, index) => ({
           taskId: task.id,
-          title,
+          title: step.title,
+          actor: step.actor,
+          flowNodeId: step.flowNodeId,
           position: base + (index + 1) * 100,
           assigneeMemberId: assignee?.id ?? null,
         })),
@@ -493,7 +755,7 @@ export function registerTaskTools(server: McpServer) {
           type: "TASK_UPDATED",
           summary:
             accepted.length === 1
-              ? `added a step to “${task.title}”: ${accepted[0]}`
+              ? `added a step to “${task.title}”: ${accepted[0]!.title}`
               : `added ${accepted.length} steps to “${task.title}”`,
           metadata: { field: "subtasks", added: accepted.length },
         },
@@ -505,12 +767,21 @@ export function registerTaskTools(server: McpServer) {
   server.registerTool(
     "update_step",
     {
-      description: "Tick, untick, rename, reassign or delete one checklist step. Step ids come from get_task.",
+      description:
+        "Tick, untick, rename, reassign or delete one step, or — for a process task — set who performs it and which box of the flow it describes. Step ids come from get_task. Deleting a step deletes its screenshots.",
       inputSchema: {
         stepId: z.string(),
         done: z.boolean().optional(),
         title: z.string().trim().min(1).max(SUBTASK_TITLE_MAX).optional(),
         assignee: z.string().optional().describe('Member name, email or id; "none" to hand it back to the owner.'),
+        actor: z
+          .union([actorArg, z.literal("none")])
+          .optional()
+          .describe('Who performs the step: client, supplier, admin or system; "none" clears it.'),
+        flowNodeId: z
+          .string()
+          .optional()
+          .describe('Id of the box in the task\'s flowchart this step describes; "none" unties it.'),
         delete: z.boolean().optional().describe("Remove the step."),
       },
     },
@@ -521,13 +792,29 @@ export function registerTaskTools(server: McpServer) {
       });
       if (!step) throw new Error(`No step ${args.stepId}.`);
       const { workspaceId } = step.task;
-      await actorFor(workspaceId);
+      const actor = await actorFor(workspaceId);
+      const process = await assertCanEditTask(step.task.id, workspaceId, actor.id);
 
       if (args.delete) {
+        const shots = process.subtasks.find((s) => s.id === step.id)?.screenshots ?? [];
+        await deleteStepScreenshots(shots.map((shot) => shot.attachmentId));
         await db.subtask.delete({ where: { id: step.id } });
       } else {
         const data: Record<string, unknown> = {};
         if (args.title !== undefined) data.title = args.title;
+        if (args.actor !== undefined) data.actor = args.actor === "none" ? null : args.actor;
+        if (args.flowNodeId !== undefined) {
+          const nodeId = args.flowNodeId.toLowerCase() === "none" ? null : args.flowNodeId;
+          assertBoxesExist(process.flowchart?.document, [{ flowNodeId: nodeId }]);
+          if (nodeId) {
+            // One step per box, so the box always opens one step.
+            await db.subtask.updateMany({
+              where: { taskId: step.task.id, flowNodeId: nodeId, NOT: { id: step.id } },
+              data: { flowNodeId: null },
+            });
+          }
+          data.flowNodeId = nodeId;
+        }
         if (args.done !== undefined) {
           data.done = args.done;
           // Re-ticking keeps the original time; see the note on the column.

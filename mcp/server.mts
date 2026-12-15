@@ -14,4 +14,5 @@ loadEnv({ path: fileURLToPath(new URL("../.env.local", import.meta.url)), quiet:
 // the moment its module is evaluated.
 const { buildMcpServer } = await import("../src/backend/mcp/server");
 
-await buildMcpServer().connect(new StdioServerTransport());
+// This process runs on the user's own machine, so a screenshot can be named by its path.
+await buildMcpServer({ localFiles: true }).connect(new StdioServerTransport());

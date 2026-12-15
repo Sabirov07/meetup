@@ -15,7 +15,13 @@ const EDIT_QUIET_MS = 4 * 60 * 60 * 1000;
 async function findPage(pageId: string) {
   const page = await db.knowledgeDoc.findUnique({
     where: { id: pageId },
-    select: { id: true, workspaceId: true, title: true, isPinned: true },
+    select: {
+      id: true,
+      workspaceId: true,
+      title: true,
+      isPinned: true,
+      sourceTask: { select: { id: true, title: true } },
+    },
   });
   if (!page) throw new Error(`No page ${pageId}.`);
   return page;
@@ -138,7 +144,8 @@ export function registerLibraryTools(server: McpServer) {
   server.registerTool(
     "update_page",
     {
-      description: "Change a library page's title, body, labels or pin. Only the fields passed change.",
+      description:
+        "Change a library page's title, body, labels or pin. Only the fields passed change. A page saved from an approved process is read-only — its labels and pin can change, its words cannot: change the process in its task, and the page is rewritten when the process is approved again.",
       inputSchema: {
         pageId: z.string(),
         title: z.string().trim().min(1).max(TITLE_MAX).optional(),
@@ -151,6 +158,14 @@ export function registerLibraryTools(server: McpServer) {
     async (args) => {
       const before = await findPage(args.pageId);
       const actor = await actorFor(before.workspaceId);
+      if (
+        before.sourceTask &&
+        (args.title !== undefined || args.body !== undefined || args.appendToBody !== undefined)
+      ) {
+        throw new Error(
+          `This page was saved from the process “${before.sourceTask.title}” (task ${before.sourceTask.id}) and is read-only. Change the process in that task; the page updates when it is approved again.`,
+        );
+      }
       const data: Record<string, unknown> = {};
       if (args.title !== undefined) data.title = args.title;
       if (args.body !== undefined) data.body = args.body || null;
