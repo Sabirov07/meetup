@@ -20,6 +20,7 @@ import type {
   TaskView,
 } from "@/shared/domain/types";
 import { BUILTIN_STATUS_DEFAULTS } from "@/shared/domain/statuses";
+import { isProcessStatus } from "@/shared/domain/process";
 import { emptyFilters, type TaskFilters } from "@/shared/domain/filters";
 import { useI18n } from "@/frontend/i18n";
 import { Button } from "@/frontend/components/ui/button";
@@ -175,6 +176,7 @@ export function TaskStoreProvider({
   initialFilters?: Partial<TaskFilters>;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   const [tasks, setTasks] = useState(initialTasks);
   const [statuses, setStatuses] = useState(initialStatuses);
   const [now, setNow] = useState(() => new Date(serverNow));
@@ -258,6 +260,23 @@ export function TaskStoreProvider({
    * state the database rejected.
    */
   const move = useCallback<TaskStore["move"]>((id, change) => {
+    // A process is not dragged or ticked to a new status: it moves when the
+    // person holding the next gate opens it. Every way of changing a status
+    // — a tick, a row menu, a drop on a column — arrives here, so this is the
+    // one place that says so, and it opens the task, where those buttons are.
+    const target = tasks.find((task) => task.id === id);
+    const statusChange = change.status !== undefined && change.status !== target?.status;
+    if (target && statusChange && (target.process || isProcessStatus(change.status!))) {
+      toast.message(t(target.process ? "process.moveHint.title" : "process.moveHint.notProcess"), {
+        description: target.process ? t("process.moveHint.body") : undefined,
+      });
+      if (target.process) setOpenTaskId(id);
+      const rest = { ...change };
+      delete rest.status;
+      if (Object.keys(rest).length === 0) return;
+      change = rest;
+    }
+
     let snapshot: TaskView[] = [];
     setTasks((prev) => {
       snapshot = prev;
@@ -300,7 +319,7 @@ export function TaskStoreProvider({
       }
     });
     // `members` is stable for the lifetime of a workspace render.
-  }, [members, upsertTask]);
+  }, [members, upsertTask, tasks, t, setOpenTaskId]);
 
   const patch = useCallback<TaskStore["patch"]>(
     (id, change) => {

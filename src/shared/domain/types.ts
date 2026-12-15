@@ -8,6 +8,7 @@
  */
 
 import type { FlowchartDocument } from "./flowchart";
+import type { ScreenshotKind, StepActor } from "./process";
 
 /**
  * The key of a workspace's status definition. Four keys are built in — TODO,
@@ -165,12 +166,17 @@ export type SpaceRef = {
   id: string;
   name: string;
   colorToken: string;
+  /** A process section: its tasks show the process blocks and review gates. */
+  isProcess: boolean;
 };
 
 /** A section in the sidebar and on the sections page, with its workload. */
 export type SpaceSummary = SpaceRef & {
   description: string | null;
   position: number;
+  /** For a process section: who reviews its tasks by default, and who signs off. */
+  pmReviewerMemberId: string | null;
+  ceoMemberId: string | null;
   /** Not-completed tasks filed here. */
   openTasks: number;
   totalTasks: number;
@@ -201,6 +207,53 @@ export type SubtaskRef = {
   position: number;
   /** Who is doing this step, or null when it is simply the task owner's. */
   assignee: MemberSummary | null;
+  /** Who performs the step in the process it describes. */
+  actor: StepActor | null;
+  /** The box in the task's flow this step is drawn as. */
+  flowNodeId: string | null;
+  /** The step's screenshots, in the order they are read. */
+  screenshots: StepScreenshotRef[];
+};
+
+/** One screenshot on a step. The image is served from `url`, never inlined. */
+export type StepScreenshotRef = {
+  id: string;
+  url: string;
+  caption: string | null;
+  /** A mock of the screen before the build, or a capture of the real one. */
+  kind: ScreenshotKind;
+  position: number;
+  width: number | null;
+  height: number | null;
+  filename: string;
+};
+
+/** One opened gate: who approved, and when. */
+export type ProcessApproval = {
+  /** Null when the person has since left the workspace. */
+  by: MemberSummary | null;
+  at: string;
+};
+
+/**
+ * The process half of a task, present only while it sits in a process
+ * section. See `shared/domain/process.ts` for the rules it is read by.
+ */
+export type ProcessView = {
+  goal: string | null;
+  /** The flowchart drawn inside the task, whole: a chart is a few boxes. */
+  flow: { id: string; title: string; document: FlowchartDocument } | null;
+  /** The one PM reviewer: the task's own, else the section's default. */
+  pmReviewer: MemberSummary | null;
+  /** True when that reviewer was chosen on the task, not inherited. */
+  pmReviewerIsOwn: boolean;
+  /** Who gives the final approval, set on the section. */
+  ceo: MemberSummary | null;
+  flowApproval: ProcessApproval | null;
+  pmApproval: ProcessApproval | null;
+  ceoApproval: ProcessApproval | null;
+  /** The read-only library page saved when the CEO approved it. */
+  knowledgeDocId: string | null;
 };
 
 export type TaskView = {
@@ -237,6 +290,8 @@ export type TaskView = {
   dependents: TaskDependencyRef[];
   /** The task's checklist, in the order it is worked down. */
   subtasks: SubtaskRef[];
+  /** Goal, flow and review — null unless the task is filed in a process section. */
+  process: ProcessView | null;
   commentCount: number;
   createdAt: string;
   updatedAt: string;
@@ -394,6 +449,8 @@ export type ActivityView = {
 export type KnowledgeDocSummary = {
   id: string;
   title: string;
+  /** Saved from an approved process rather than written by hand. */
+  fromProcess: boolean;
   /** First couple of lines, with the Markdown stripped out. */
   excerpt: string;
   labels: string[];
@@ -409,6 +466,13 @@ export type KnowledgeDocSummary = {
 export type KnowledgeDocView = KnowledgeDocSummary & {
   body: string | null;
   createdBy: MemberSummary | null;
+  /**
+   * The process this page was saved from. A page that has one is read-only:
+   * it is rewritten when the process is approved again, not edited by hand.
+   */
+  sourceTask: { id: string; title: string } | null;
+  /** Earlier states of a process page, newest first. Bodies are fetched on demand. */
+  versions: { id: string; publishedAt: string; replacedAt: string }[];
 };
 
 /** One flowchart in the list. The diagram itself is not sent to the list. */

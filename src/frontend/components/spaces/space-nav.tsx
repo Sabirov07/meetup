@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { ChevronRight, Ellipsis, FolderOpen, Pencil, Plus, Trash2 } from "lucide-react";
-import { NO_SPACE, type SpaceSummary } from "@/shared/domain/types";
+import { ChevronRight, Ellipsis, FolderOpen, Pencil, Plus, Trash2, Workflow } from "lucide-react";
+import { NO_SPACE, type MemberSummary, type SpaceSummary } from "@/shared/domain/types";
 import { useI18n } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Button } from "@/frontend/components/ui/button";
@@ -28,11 +28,14 @@ import { spaceDot } from "./space-color";
  */
 export function SpaceNav({
   spaces,
+  members,
   unfiledCount,
   collapsed,
   onNavigate,
 }: {
   spaces: SpaceSummary[];
+  /** The workspace's people, for choosing a process section's reviewers. */
+  members: MemberSummary[];
   /** Open tasks with no section, which is what makes that row worth drawing. */
   unfiledCount: number;
   collapsed: boolean;
@@ -134,6 +137,13 @@ export function SpaceNav({
                     className={cn("h-2 w-2 shrink-0 rounded-full", spaceDot(space.colorToken))}
                   />
                   <span className="min-w-0 flex-1 truncate">{space.name}</span>
+                  {/* Says, without a word, that tasks in here are processes. */}
+                  {space.isProcess && (
+                    <Workflow
+                      className="h-3 w-3 shrink-0 text-text-faint"
+                      aria-label={t("spaces.process.badge")}
+                    />
+                  )}
                   {space.openTasks > 0 && (
                     // Hidden while the row is hovered, where the menu button
                     // takes the same corner.
@@ -187,11 +197,12 @@ export function SpaceNav({
         </ul>
       )}
 
-      <SpaceDialog open={creating} onOpenChange={setCreating} />
+      <SpaceDialog open={creating} onOpenChange={setCreating} members={members} />
       <SpaceDialog
         open={editing !== null}
         onOpenChange={(value) => !value && setEditing(null)}
         space={editing}
+        members={members}
       />
       <DeleteSpaceDialog
         open={deleting !== null}

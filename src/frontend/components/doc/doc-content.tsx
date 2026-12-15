@@ -4,6 +4,8 @@ import { Check, Copy, Download, Maximize2, Paperclip } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { isAttachmentHref } from "@/shared/doc/attachments";
+import { flowchartDocumentSchema, type FlowchartDocument } from "@/shared/domain/flowchart";
+import { FLOW_FENCE, STEP_ACTORS } from "@/shared/domain/process";
 import {
   parseDoc,
   type DocBlock,
@@ -15,6 +17,7 @@ import { useT } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Checkbox } from "@/frontend/components/ui/feedback";
 import { Dialog, DialogContent } from "@/frontend/components/ui/dialog";
+import { FlowViewer, type FlowStepMark } from "@/frontend/components/flowcharts/flow-viewer";
 
 /**
  * Renders a task document.
@@ -207,11 +210,63 @@ function Block({
       );
 
     case "code":
+      // The one fenced block that is not code: a process page's flow.
+      if (block.language === FLOW_FENCE) {
+        const flow = readFlow(block.value);
+        if (flow) {
+          return (
+            <FlowViewer
+              doc={flow.document}
+              steps={flow.steps}
+              className="rounded-lg border border-line bg-canvas py-2"
+            />
+          );
+        }
+      }
       return <CodeBlock language={block.language} value={block.value} />;
 
     case "divider":
       return <hr className="border-0 border-t border-line" />;
   }
+}
+
+/**
+ * Reads the flow a process page embeds: the chart as it stood when the
+ * process was approved, and which step each box was.
+ *
+ * Parsed as defensively as anything else in a document body — it is text
+ * someone could have typed. A block that does not hold a valid chart falls
+ * back to being shown as the code it literally is.
+ */
+function readFlow(
+  value: string,
+): { document: FlowchartDocument; steps: Record<string, FlowStepMark> } | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const parsed = flowchartDocumentSchema.safeParse((raw as { document?: unknown }).document);
+  if (!parsed.success || parsed.data.nodes.length === 0) return null;
+
+  const steps: Record<string, FlowStepMark> = {};
+  const marks = (raw as { steps?: unknown }).steps;
+  if (typeof marks === "object" && marks !== null) {
+    for (const [nodeId, mark] of Object.entries(marks as Record<string, unknown>)) {
+      const { number, actor } = (mark ?? {}) as { number?: unknown; actor?: unknown };
+      if (typeof number !== "number" || !Number.isFinite(number)) continue;
+      steps[nodeId] = {
+        number,
+        actor: (STEP_ACTORS as readonly unknown[]).includes(actor)
+          ? (actor as FlowStepMark["actor"])
+          : null,
+      };
+    }
+  }
+  return { document: parsed.data, steps };
 }
 
 /** Per nesting level — tight enough that six levels still fit a sidebar. */

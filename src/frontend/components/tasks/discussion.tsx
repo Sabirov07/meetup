@@ -61,9 +61,23 @@ import { useTasks } from "./task-store";
  * appears immediately, the assistant's seat fills with a thinking row, and a
  * failure to answer costs the answer rather than what they wrote.
  */
-export function Discussion({ task }: { task: TaskView }) {
+export function Discussion({
+  task,
+  about,
+}: {
+  task: TaskView;
+  /**
+   * A block of the task someone has just asked to comment on. The thread
+   * stays one thread — a comment about the flow is still part of the
+   * conversation about the task — so this only opens the composer on a line
+   * that names the block. `nonce` makes asking twice about the same block
+   * count as asking twice.
+   */
+  about?: { text: string; nonce: number } | null;
+}) {
   const { members, currentMemberId, upsertTask } = useTasks();
   const { t } = useI18n();
+  const sectionRef = useRef<HTMLElement>(null);
 
   const [comments, setComments] = useState<CommentView[] | null>(null);
   /**
@@ -104,6 +118,39 @@ export function Discussion({ task }: { task: TaskView }) {
 
   const endRef = useRef<HTMLDivElement>(null);
   const count = comments?.length ?? task.commentCount;
+
+  // A message can arrive from outside this component: a reviewer's reason for
+  // sending a process back is posted by the review block, not typed here. The
+  // count on the task is how the thread hears of it. Remembering the count it
+  // last reloaded for keeps a disagreement that a reload cannot settle from
+  // turning into a loop.
+  const reloadedFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (comments === null || task.commentCount === comments.length) return;
+    if (reloadedFor.current === task.commentCount) return;
+    reloadedFor.current = task.commentCount;
+    setReloads((value) => value + 1);
+  }, [task.commentCount, comments]);
+
+  // Adjusted during render, like every other prop-driven reset in the drawer;
+  // the scroll and the focus are effects of it and wait for the paint.
+  const [aboutSeen, setAboutSeen] = useState(about?.nonce ?? null);
+  if (about && about.nonce !== aboutSeen) {
+    setAboutSeen(about.nonce);
+    const opener = t("process.commentPrefix", { block: about.text });
+    // Words already typed are kept: the reference goes in front of them.
+    setDraft((current) => (current.startsWith(opener) ? current : `${opener}${current}`));
+  }
+  // The composer only exists once the thread has loaded, so a comment asked
+  // for before that waits for it.
+  const loaded = comments !== null;
+  useEffect(() => {
+    if (!about || !loaded) return;
+    const field = sectionRef.current?.querySelector("textarea");
+    field?.scrollIntoView({ behavior: "smooth", block: "center" });
+    field?.focus({ preventScroll: true });
+    field?.setSelectionRange(field.value.length, field.value.length);
+  }, [about, loaded]);
 
   function sync(next: CommentView[]) {
     setComments(next);
@@ -184,7 +231,7 @@ export function Discussion({ task }: { task: TaskView }) {
     deleting !== null && (comments?.some((item) => item.answersId === deleting.id) ?? false);
 
   return (
-    <section className="px-4 py-3.5">
+    <section ref={sectionRef} className="px-4 py-3.5">
       <div className="mb-2.5 flex items-center gap-1.5">
         <p className="eyebrow flex items-center gap-1.5">
           <MessagesSquare className="h-3 w-3" />

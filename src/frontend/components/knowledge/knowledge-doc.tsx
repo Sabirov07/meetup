@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   Check,
   Columns2,
+  History,
+  Lock,
   MoreHorizontal,
   Pencil,
   PenLine,
@@ -18,16 +20,29 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
-import { deleteKnowledgeDoc, updateKnowledgeDoc } from "@/backend/actions/knowledge";
+import {
+  deleteKnowledgeDoc,
+  fetchKnowledgeDocVersion,
+  updateKnowledgeDoc,
+} from "@/backend/actions/knowledge";
 import { docStats, isEmptyDoc, toggleCheckboxLine } from "@/shared/doc/markdown";
 import type { KnowledgeDocView } from "@/shared/domain/types";
-import { useT, useTx } from "@/frontend/i18n";
+import { useI18n, useTx } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Avatar } from "@/frontend/components/ui/avatar";
 import { Button } from "@/frontend/components/ui/button";
 import { Tooltip } from "@/frontend/components/ui/feedback";
 import { Input } from "@/frontend/components/ui/field";
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/frontend/components/ui/menu";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "@/frontend/components/ui/menu";
 import { RelativeTime } from "@/frontend/components/ui/relative-time";
 import { DocContent } from "@/frontend/components/doc/doc-content";
 import { DocEditor } from "@/frontend/components/doc/doc-editor";
@@ -42,14 +57,31 @@ import { useAutosavedDoc } from "@/frontend/components/doc/use-autosaved-doc";
  * modal, and labels edited in place. Everything saves itself — there is no
  * Save button here, because a page is written over several sittings and a
  * forgotten click would lose all of them.
+ *
+ * A page saved from an approved process is the exception. It says what was
+ * signed off, so it is read here and changed in the task: the title and the
+ * body are locked, and what the page said before each re-approval can be
+ * read back. Filing it — its labels, its pin — is still anyone's to do.
  */
+
+/** The radio value for the page as it stands, against a version's id. */
+const CURRENT = "__current__";
+
 export function KnowledgeDocPage({ doc: initial }: { doc: KnowledgeDocView }) {
   const router = useRouter();
-  const t = useT();
+  const { t, f } = useI18n();
   const tx = useTx();
 
   const [doc, setDoc] = useState(initial);
-  const [editing, setEditing] = useState(isEmptyDoc(initial.body));
+  const locked = doc.sourceTask !== null;
+  /** An earlier version being read in place of the page as it stands. */
+  const [version, setVersion] = useState<{
+    id: string;
+    title: string;
+    body: string | null;
+    publishedAt: string;
+  } | null>(null);
+  const [editing, setEditing] = useState(isEmptyDoc(initial.body) && initial.sourceTask === null);
   const [view, setView] = useState<"write" | "split">("write");
   const [titleDraft, setTitleDraft] = useState(initial.title);
   const [addingLabel, setAddingLabel] = useState(false);
@@ -95,6 +127,16 @@ export function KnowledgeDocPage({ doc: initial }: { doc: KnowledgeDocView }) {
     void patch({ id: doc.id, labels: [...doc.labels, label] });
   }
 
+  async function showVersion(id: string) {
+    if (id === CURRENT) {
+      setVersion(null);
+      return;
+    }
+    const result = await fetchKnowledgeDocVersion(id);
+    if (result.ok) setVersion(result.data);
+    else toast.error(t("knowledge.version.loadFailed"), { description: result.error });
+  }
+
   async function remove() {
     const result = await deleteKnowledgeDoc(doc.id);
     if (!result.ok) {
@@ -117,7 +159,37 @@ export function KnowledgeDocPage({ doc: initial }: { doc: KnowledgeDocView }) {
         </Link>
 
         <div className="flex items-center gap-1.5">
-          <SaveBadge state={state} />
+          {!locked && <SaveBadge state={state} />}
+          {doc.versions.length > 0 && (
+            <Menu>
+              <MenuTrigger asChild>
+                <Button variant="ghost" size="sm" aria-label={t("knowledge.version.menu")}>
+                  <History className="h-3.5 w-3.5" />
+                  {t(version ? "knowledge.version.earlier" : "knowledge.version.current")}
+                </Button>
+              </MenuTrigger>
+              <MenuContent>
+                <MenuLabel>{t("knowledge.version.menu")}</MenuLabel>
+                <MenuRadioGroup
+                  value={version?.id ?? CURRENT}
+                  onValueChange={(value) => void showVersion(value)}
+                >
+                  <MenuRadioItem value={CURRENT}>
+                    {t("knowledge.version.currentSince", {
+                      date: f.date(doc.versions[0]!.replacedAt, new Date(doc.updatedAt)),
+                    })}
+                  </MenuRadioItem>
+                  {doc.versions.map((entry) => (
+                    <MenuRadioItem key={entry.id} value={entry.id}>
+                      {t("knowledge.version.from", {
+                        date: f.date(entry.publishedAt, new Date(doc.updatedAt)),
+                      })}
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuContent>
+            </Menu>
+          )}
           <Tooltip
             content={t(doc.isPinned ? "knowledge.unpinFromTop" : "knowledge.pinToTop")}
           >
@@ -141,10 +213,12 @@ export function KnowledgeDocPage({ doc: initial }: { doc: KnowledgeDocView }) {
               </Button>
             </MenuTrigger>
             <MenuContent>
-              <MenuItem onSelect={() => setEditing((value) => !value)}>
-                <Pencil className="h-3.5 w-3.5" />
-                {t(editing ? "knowledge.stopEditing" : "knowledge.editPage")}
-              </MenuItem>
+              {!locked && (
+                <MenuItem onSelect={() => setEditing((value) => !value)}>
+                  <Pencil className="h-3.5 w-3.5" />
+                  {t(editing ? "knowledge.stopEditing" : "knowledge.editPage")}
+                </MenuItem>
+              )}
               <MenuItem onSelect={() => void patch({ id: doc.id, isPinned: !doc.isPinned })}>
                 {doc.isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
                 {t(doc.isPinned ? "knowledge.unpin" : "knowledge.pinToTop")}
@@ -162,9 +236,10 @@ export function KnowledgeDocPage({ doc: initial }: { doc: KnowledgeDocView }) {
       {/* Title. An input rather than a dialog: a page is renamed far more
           often than it is created, and a rename should cost one click. */}
       <input
-        value={titleDraft}
+        value={version ? version.title : titleDraft}
+        readOnly={locked}
         onChange={(event) => setTitleDraft(event.target.value)}
-        onBlur={commitTitle}
+        onBlur={locked ? undefined : commitTitle}
         onKeyDown={(event) => {
           if (event.key === "Enter") event.currentTarget.blur();
           if (event.key === "Escape") {
@@ -174,7 +249,10 @@ export function KnowledgeDocPage({ doc: initial }: { doc: KnowledgeDocView }) {
         }}
         aria-label={t("knowledge.pageTitle")}
         placeholder={t("knowledge.untitled")}
-        className="-mx-2 w-[calc(100%+1rem)] rounded-md bg-transparent px-2 py-1 text-xl font-semibold tracking-[-0.02em] text-text outline-none transition-colors placeholder:text-text-faint hover:bg-hover focus:bg-hover"
+        className={cn(
+          "-mx-2 w-[calc(100%+1rem)] rounded-md bg-transparent px-2 py-1 text-xl font-semibold tracking-[-0.02em] text-text outline-none transition-colors placeholder:text-text-faint",
+          !locked && "hover:bg-hover focus:bg-hover",
+        )}
       />
 
       <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 px-0.5 text-2xs text-text-faint">
@@ -243,9 +321,32 @@ export function KnowledgeDocPage({ doc: initial }: { doc: KnowledgeDocView }) {
         )}
       </div>
 
+      {doc.sourceTask && (
+        <div className="mt-3 flex flex-wrap items-start gap-x-3 gap-y-1.5 rounded-lg border border-line bg-raised/50 px-3 py-2">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-faint" />
+          <p className="min-w-0 flex-1 text-2xs leading-4 text-text-muted">
+            {version
+              ? t("knowledge.fromProcess.earlier", {
+                  date: f.date(version.publishedAt, new Date(doc.updatedAt)),
+                })
+              : t("knowledge.fromProcess.note")}
+          </p>
+          <Link
+            href={`/all-tasks?task=${encodeURIComponent(doc.sourceTask.id)}`}
+            className="shrink-0 text-2xs font-medium text-accent-bright hover:underline"
+          >
+            {t("knowledge.fromProcess.openTask")}
+          </Link>
+        </div>
+      )}
+
       <hr className="my-4 border-0 border-t border-line" />
 
-      {editing ? (
+      {locked ? (
+        // Read, not written: no editor behind a click, and no checkbox that
+        // would quietly rewrite what was approved.
+        <DocContent markdown={version ? version.body : doc.body} density="relaxed" />
+      ) : editing ? (
         <DocEditor
           value={draft}
           onChange={setDraft}

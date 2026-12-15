@@ -17,6 +17,8 @@ import { config as loadEnv } from "dotenv";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../src/generated/prisma/client";
 import { hashPassword } from "../src/backend/auth/password";
+import { linearFlow } from "../src/shared/domain/flow-layout";
+import { STAGE_STATUS } from "../src/shared/domain/process";
 
 loadEnv({ path: ".env.local", quiet: true });
 
@@ -524,6 +526,82 @@ async function main() {
       updatedDaysAgo: 9,
     },
   ];
+
+  // A process section with one process in it, so the flow-first task page has
+  // something to show: a goal, a flow, steps tied to its boxes, and a review
+  // that has not started. In a two-person workspace the founder holds both
+  // gates; a real team names a PM and a CEO in the section's settings.
+  const processSpace = await db.space.upsert({
+    where: { workspaceId_name: { workspaceId: workspace.id, name: "Processes" } },
+    update: {
+      isProcess: true,
+      pmReviewerMemberId: employerMember.id,
+      ceoMemberId: employerMember.id,
+    },
+    create: {
+      workspaceId: workspace.id,
+      name: "Processes",
+      colorToken: "teal",
+      description: "How things work here: agreed, built, then shown",
+      position: (seedSpaces.length + 1) * 100,
+      isProcess: true,
+      pmReviewerMemberId: employerMember.id,
+      ceoMemberId: employerMember.id,
+      createdByMemberId: employerMember.id,
+    },
+    select: { id: true },
+  });
+  // Imported here, not at the top: the module opens the app's own database
+  // client the moment it is evaluated, which must be after the env is loaded.
+  const { ensureProcessStatuses } = await import("../src/backend/process/statuses");
+  await ensureProcessStatuses(workspace.id);
+
+  const paywallTitle = "Paywall: how clients pay";
+  const paywallSteps = [
+    { box: "See what is due", title: "Client opens the order and sees what is due", actor: "CLIENT" },
+    { box: "Pay", title: "Client picks a payment method and pays", actor: "CLIENT" },
+    { box: "Told it is paid", title: "Supplier is told the order is paid", actor: "SUPPLIER" },
+    { box: "Get the receipt", title: "Client gets the receipt", actor: "CLIENT" },
+  ] as const;
+  const paywallFlow = linearFlow(paywallSteps.map((step) => step.box));
+  await db.flowchart.deleteMany({ where: { workspaceId: workspace.id, title: paywallTitle } });
+  const paywallChart = await db.flowchart.create({
+    data: {
+      workspaceId: workspace.id,
+      title: paywallTitle,
+      description: "The flow of the paywall process task.",
+      document: paywallFlow.document,
+      createdByMemberId: employeeMember.id,
+      updatedByMemberId: employeeMember.id,
+    },
+    select: { id: true },
+  });
+  await db.task.create({
+    data: {
+      workspaceId: workspace.id,
+      spaceId: processSpace.id,
+      title: paywallTitle,
+      goal:
+        "Clients should be able to pay for an order without a manager stepping in. Today every payment is confirmed by hand, which holds suppliers up by a day.",
+      flowchartId: paywallChart.id,
+      ownerMemberId: employeeMember.id,
+      creatorMemberId: employeeMember.id,
+      pmReviewerMemberId: employerMember.id,
+      status: STAGE_STATUS.DRAFT,
+      priority: "HIGH",
+      category: "DEVELOPMENT",
+      confirmedByHuman: true,
+      createdAt: day(-2),
+      subtasks: {
+        create: paywallSteps.map((step, index) => ({
+          title: step.title,
+          actor: step.actor,
+          flowNodeId: paywallFlow.nodeIds[index] ?? null,
+          position: (index + 1) * 100,
+        })),
+      },
+    },
+  });
 
   const taskIds = new Map<string, string>();
 

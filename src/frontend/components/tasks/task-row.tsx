@@ -365,22 +365,27 @@ export function TaskRow({
           </button>
         </MenuTrigger>
         <MenuContent onClick={(event) => event.stopPropagation()}>
-          <MenuLabel>{t("tasks.facet.status")}</MenuLabel>
-          <MenuRadioGroup
-            value={task.status}
-            onValueChange={(value) =>
-              move(task.id, { status: value as TaskView["status"] })
-            }
-          >
-            {allStatuses.map((status) => (
-              <MenuRadioItem key={status.key} value={status.key}>
-                <Dot tone={status.tone} />
-                {status.label}
-              </MenuRadioItem>
-            ))}
-          </MenuRadioGroup>
+          {/* A process moves through its review gates, on the task itself. */}
+          {!task.process && (
+            <>
+              <MenuLabel>{t("tasks.facet.status")}</MenuLabel>
+              <MenuRadioGroup
+                value={task.status}
+                onValueChange={(value) =>
+                  move(task.id, { status: value as TaskView["status"] })
+                }
+              >
+                {allStatuses.map((status) => (
+                  <MenuRadioItem key={status.key} value={status.key}>
+                    <Dot tone={status.tone} />
+                    {status.label}
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
 
-          <MenuSeparator />
+              <MenuSeparator />
+            </>
+          )}
           <MenuLabel>{t("tasks.facet.priority")}</MenuLabel>
           <MenuRadioGroup
             value={task.priority}

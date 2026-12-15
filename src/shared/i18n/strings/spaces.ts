@@ -77,7 +77,7 @@ export const spaces = {
   "spaces.createFailed": ["Could not create that section", "Не удалось создать раздел"],
   "spaces.saved": ["Section saved", "Раздел сохранён"],
   "spaces.saveFailed": ["Could not save that section", "Не удалось сохранить раздел"],
-  "spaces.rename": ["Rename", "Переименовать"],
+  "spaces.rename": ["Edit section", "Изменить раздел"],
 
   // --- Deleting ---------------------------------------------------------
   "spaces.delete": ["Delete section", "Удалить раздел"],

@@ -4,7 +4,11 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/backend/db";
 import { requireSessionForAction } from "@/backend/auth/guards";
-import { getKnowledgeDoc, listKnowledgeDocs } from "@/backend/data/knowledge";
+import {
+  getKnowledgeDoc,
+  getKnowledgeDocVersion,
+  listKnowledgeDocs,
+} from "@/backend/data/knowledge";
 import type { KnowledgeDocSummary, KnowledgeDocView } from "@/shared/domain/types";
 import { message } from "@/backend/i18n/message";
 import type { TranslationKey } from "@/shared/i18n";
@@ -25,7 +29,7 @@ const BODY_MAX = 200_000;
 async function assertDocInWorkspace(id: string, workspaceId: string) {
   const doc = await db.knowledgeDoc.findFirst({
     where: { id, workspaceId },
-    select: { id: true, title: true, isPinned: true },
+    select: { id: true, title: true, isPinned: true, sourceTask: { select: { id: true } } },
   });
   if (!doc) throw new Error(await message("errors.page.gone"));
   return doc;
@@ -113,6 +117,13 @@ export async function updateKnowledgeDoc(
 
     const { id, ...changes } = parsed.data;
     const before = await assertDocInWorkspace(id, session.workspace.id);
+
+    // A page saved from a process says what was approved. Its words change
+    // when the process is approved again, not by hand; filing it — labels,
+    // the pin — is still anyone's to do.
+    if (before.sourceTask && (changes.title !== undefined || changes.body !== undefined)) {
+      return fail(await message("errors.page.fromProcess"));
+    }
 
     const data: Record<string, unknown> = {};
     if (changes.title !== undefined) data.title = changes.title;
@@ -212,6 +223,17 @@ export async function fetchKnowledgeDocs(): Promise<ActionResult<KnowledgeDocSum
   return guarded(async () => {
     const session = await requireSessionForAction();
     return ok(await listKnowledgeDocs(session.workspace.id));
+  });
+}
+
+/** One earlier state of a process page, read when someone asks to see it. */
+export async function fetchKnowledgeDocVersion(
+  versionId: string,
+): Promise<ActionResult<{ id: string; title: string; body: string | null; publishedAt: string }>> {
+  return guarded(async () => {
+    const session = await requireSessionForAction();
+    const version = await getKnowledgeDocVersion(versionId, session.workspace.id);
+    return version ? ok(version) : fail(await message("errors.page.goneShort"));
   });
 }
 

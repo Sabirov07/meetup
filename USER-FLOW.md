@@ -142,6 +142,21 @@ flowchart TD
 | 8 | Finish | status → COMPLETED | `Task.completedAt`, `ActivityEvent TASK_COMPLETED` (or `TASK_REOPENED`) | Only `COMPLETED` is special-cased: hidden from open lists, counted in stats. |
 | 9 | Delete | drawer → `deleteTask` | `Task` cascade (assignees, subtasks, comments, attachments, dependencies), `ActivityEvent TASK_DELETED` | No confirmation gate in the action itself. |
 
+### 3.2a Process tasks (a task in a section with `Space.isProcess`)
+
+The same drawer, wider, with Goal, Flow, Steps-with-screenshots and Review
+blocks in place of the checklist. Status is a stage, changed only by a gate.
+
+| # | Step | Page / route | Data | Decisions, errors, empty states |
+|---|---|---|---|---|
+| 1 | Make a process section | section dialog → `createSpace` / `updateSpace` | `Space.isProcess`, `pmReviewerMemberId`, `ceoMemberId`; five `TaskStatusDefinition` rows (`PROCESS_*`) on first use | Administrator only for these three fields. Switching on turns open tasks into Drafts; switching off returns review-stage tasks to TODO. Nothing is deleted either way. |
+| 2 | Draft | drawer → `updateTask` (goal, flow, PM reviewer), `drawTaskFlow`, subtask actions, `updateStep` | `Task.goal`, `Task.flowchartId`, `Task.pmReviewerMemberId`, `Flowchart`, `Subtask.actor`, `Subtask.flowNodeId` | Author (owner, else creator) and PM reviewer only — everyone else gets `errors.process.editNotAllowed`. A new task here is a Draft whatever status was sent. One step per flow box. |
+| 3 | Screenshots | step strip → `POST /api/steps/[id]/screenshots`, `updateStepScreenshot`, `reorderStepScreenshots`, `deleteStepScreenshot` | `Attachment` + `StepScreenshot` (caption, position, kind MOCK/REAL) | Images only, 5 MB, 12 per step. New uploads default to mock before Building, real after. 422 with the rule's message when refused. |
+| 4 | Ask for review | Review block → `runProcessAction` REQUEST_FLOW / REQUEST_PM / REQUEST_CEO | `Task.status`, approvals cleared as the move requires, `ActivityEvent` with `metadata.notified` | Flow review needs a goal, a flow and a step, and a PM reviewer. REQUEST_CEO exists only after a CEO send-back of a PM-approved build. Reviewer gets a header alert that stays until they act. |
+| 5 | Approve / send back | Review block → `runProcessAction` APPROVE_* / CHANGES_* | `flowApproved*`, `pmApproved*`, `ceoApproved*` (who + when); a send-back's reason becomes a `TaskComment` | Only the PM reviewer (flow, build) or the CEO (result). Entering CEO review needs a real screenshot on every step. The CEO's send-back needs a reason. |
+| 6 | Flow changes | flowchart editor / `edit_flowchart` / swapping `flowchartId` | `Task.status` → `PROCESS_FLOW_REVIEW`, all three approvals cleared | From Building, either review, or Done. Compared by `flowSignature`: positions and notes do not count. Only the linked task's author and PM reviewer may edit the chart at all. |
+| 7 | Done → library | final approval → `publishProcessPage` | `KnowledgeDoc` (label `process`, `Task.knowledgeDocId`), real screenshots copied to the page, `KnowledgeDocVersion` on re-approval | Page is read-only (`errors.page.fromProcess`); labels and pin still editable. Earlier versions readable from the page. |
+
 ### 3.3 Meetings → transcript → AI review → approved tasks
 
 | # | Step | Page / route | Data | Decisions, errors, empty states |

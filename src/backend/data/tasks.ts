@@ -4,6 +4,17 @@ import { db } from "@/backend/db";
 import { toMemberSummary } from "@/backend/auth/guards";
 import type { CommentKind, TaskView } from "@/shared/domain/types";
 import type { Advice } from "@/shared/domain/sketch";
+import {
+  processFields,
+  subtaskSelect,
+  taskSpaceSelect,
+  toProcessView,
+  toSpaceRef,
+  toSubtaskRef,
+  type ProcessRow,
+  type SubtaskRow,
+  type TaskSpaceRow,
+} from "@/backend/process/shape";
 
 /**
  * Reads for the task surfaces.
@@ -19,8 +30,6 @@ const memberSelect = {
   jobTitle: true,
   user: { select: { id: true, name: true, email: true, accentToken: true } },
 } as const;
-
-const spaceSelect = { id: true, name: true, colorToken: true } as const;
 
 const taskSelect = {
   id: true,
@@ -42,7 +51,7 @@ const taskSelect = {
   createdAt: true,
   updatedAt: true,
   completedAt: true,
-  space: { select: spaceSelect },
+  space: { select: taskSpaceSelect },
   owner: { select: memberSelect },
   assignees: {
     select: { member: { select: memberSelect } },
@@ -57,21 +66,17 @@ const taskSelect = {
     select: { task: { select: { id: true, title: true, status: true } } },
   },
   subtasks: {
-    select: {
-      id: true,
-      title: true,
-      done: true,
-      position: true,
-      assignee: { select: memberSelect },
-    },
+    select: subtaskSelect,
     // Positions are assigned strictly increasing, within a batch and across
     // batches, so this one key is the order the list was written in.
     orderBy: { position: "asc" },
   },
+  // Goal, flow and review gates: read for every task, shown for a process.
+  ...processFields,
   _count: { select: { comments: true } },
 } as const;
 
-type TaskRow = {
+type TaskRow = ProcessRow & {
   id: string;
   title: string;
   description: string | null;
@@ -91,20 +96,14 @@ type TaskRow = {
   createdAt: Date;
   updatedAt: Date;
   completedAt: Date | null;
-  space: { id: string; name: string; colorToken: string } | null;
+  space: TaskSpaceRow | null;
   owner: Parameters<typeof toMemberSummary>[0] | null;
   assignees: { member: Parameters<typeof toMemberSummary>[0] }[];
   creator: Parameters<typeof toMemberSummary>[0] | null;
   sourceMeeting: { id: string; title: string } | null;
   dependencies: { dependsOnTask: { id: string; title: string; status: TaskView["status"] } }[];
   dependents: { task: { id: string; title: string; status: TaskView["status"] } }[];
-  subtasks: {
-    id: string;
-    title: string;
-    done: boolean;
-    position: number;
-    assignee: Parameters<typeof toMemberSummary>[0] | null;
-  }[];
+  subtasks: SubtaskRow[];
   _count: { comments: number };
 };
 
@@ -114,7 +113,7 @@ export function toTaskView(row: TaskRow): TaskView {
     id: row.id,
     title: row.title,
     description: row.description,
-    space: row.space,
+    space: toSpaceRef(row.space),
     owner: row.owner ? toMemberSummary(row.owner) : null,
     assignees: row.assignees
       .map((a) => toMemberSummary(a.member))
@@ -136,10 +135,8 @@ export function toTaskView(row: TaskRow): TaskView {
     manualOrder: row.manualOrder,
     dependencies: row.dependencies.map((d) => d.dependsOnTask),
     dependents: row.dependents.map((d) => d.task),
-    subtasks: row.subtasks.map((subtask) => ({
-      ...subtask,
-      assignee: subtask.assignee ? toMemberSummary(subtask.assignee) : null,
-    })),
+    subtasks: row.subtasks.map((subtask) => toSubtaskRef(subtask, toMemberSummary)),
+    process: toProcessView(row, row.space, toMemberSummary),
     commentCount: row._count.comments,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

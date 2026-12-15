@@ -25,6 +25,16 @@ import { priorityMeta, statusMeta } from "@/shared/domain/labels";
 import { findStatus, isBuiltinStatus, isValidStatus } from "@/shared/domain/statuses";
 import { listStatuses } from "@/backend/data/statuses";
 import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtasks";
+import {
+  GOAL_MAX,
+  STAGE_NAME,
+  STAGE_STATUS,
+  actionFitsStage,
+  isProcessStatus,
+  stageOf,
+} from "@/shared/domain/process";
+import { ProcessError, assertCanEdit, loadProcessTask } from "@/backend/process/access";
+import { afterFlowSwapped } from "@/backend/process/flow";
 import { message } from "@/backend/i18n/message";
 import type { TranslationKey } from "@/shared/i18n";
 import {
@@ -65,6 +75,12 @@ const taskFields = {
   dueDate: z.string().nullable(),
   estimateMinutes: z.number().int().positive().max(100_000).nullable(),
   sourceMeetingId: z.string().nullable(),
+  /** A process's two or three lines on what it solves, and why. */
+  goal: z.string().trim().max(GOAL_MAX, "errors.process.goalTooLong").nullable(),
+  /** The flowchart drawn inside a process task. */
+  flowchartId: z.string().min(1).nullable(),
+  /** The one PM who reviews a process task. */
+  pmReviewerMemberId: z.string().min(1).nullable(),
 };
 
 /** A new task: the omitted fields fall back to the defaults below. */
@@ -81,6 +97,9 @@ const taskInput = z.object({
   dueDate: taskFields.dueDate.optional(),
   estimateMinutes: taskFields.estimateMinutes.optional(),
   sourceMeetingId: taskFields.sourceMeetingId.optional(),
+  goal: taskFields.goal.optional(),
+  flowchartId: taskFields.flowchartId.optional(),
+  pmReviewerMemberId: taskFields.pmReviewerMemberId.optional(),
   /**
    * Steps written in the same breath as the task. Only on create: an existing
    * task's checklist is edited one step at a time through the subtask actions.
@@ -105,7 +124,27 @@ async function assertStatusInWorkspace(status: TaskStatus, workspaceId: string) 
 
 /** The name of a status for the activity feed, built-in or custom. */
 function statusName(defs: Awaited<ReturnType<typeof listStatuses>>, status: TaskStatus): string {
-  return isBuiltinStatus(status) ? statusMeta[status].label : findStatus(defs, status).label;
+  if (isBuiltinStatus(status)) return statusMeta[status].label;
+  const def = findStatus(defs, status);
+  const stage = stageOf(status);
+  return def.label || (stage ? STAGE_NAME[stage] : status);
+}
+
+/** The section a task is being filed under, with what a process needs from it. */
+async function processSpace(spaceId: string | null | undefined, workspaceId: string) {
+  if (!spaceId) return null;
+  return db.space.findFirst({
+    where: { id: spaceId, workspaceId },
+    select: { id: true, isProcess: true, pmReviewerMemberId: true },
+  });
+}
+
+async function assertFlowchartInWorkspace(flowchartId: string, workspaceId: string) {
+  const chart = await db.flowchart.findFirst({
+    where: { id: flowchartId, workspaceId },
+    select: { id: true },
+  });
+  if (!chart) throw new Error(await message("errors.flowchart.gone"));
 }
 
 export async function createTask(raw: TaskInput): Promise<ActionResult<TaskView>> {
@@ -128,7 +167,22 @@ export async function createTask(raw: TaskInput): Promise<ActionResult<TaskView>
     if (input.spaceId) {
       await assertSpaceInWorkspace(input.spaceId, session.workspace.id);
     }
-    await assertStatusInWorkspace(input.status, session.workspace.id);
+    if (input.pmReviewerMemberId) {
+      await assertMemberInWorkspace(input.pmReviewerMemberId, session.workspace.id);
+    }
+    if (input.flowchartId) {
+      await assertFlowchartInWorkspace(input.flowchartId, session.workspace.id);
+    }
+
+    // A task filed in a process section starts as a draft whatever the form
+    // said: its status is where it stands in review, not a field to fill in.
+    const space = await processSpace(input.spaceId, session.workspace.id);
+    const isProcess = space?.isProcess ?? false;
+    const status = isProcess ? STAGE_STATUS.DRAFT : input.status;
+    if (!isProcess) {
+      if (isProcessStatus(status)) return fail(await message("errors.status.gone"));
+      await assertStatusInWorkspace(status, session.workspace.id);
+    }
 
     const created = await db.task.create({
       data: {
@@ -139,7 +193,11 @@ export async function createTask(raw: TaskInput): Promise<ActionResult<TaskView>
         assignees: { create: assigneeIds.map((memberId) => ({ memberId })) },
         spaceId: input.spaceId ?? null,
         creatorMemberId: session.member.id,
-        status: input.status,
+        status,
+        goal: input.goal?.trim() || null,
+        flowchartId: input.flowchartId ?? null,
+        pmReviewerMemberId:
+          input.pmReviewerMemberId ?? (isProcess ? (space?.pmReviewerMemberId ?? null) : null),
         priority: input.priority,
         category: input.category,
         labels: input.labels,
@@ -148,7 +206,7 @@ export async function createTask(raw: TaskInput): Promise<ActionResult<TaskView>
         sourceMeetingId: input.sourceMeetingId ?? null,
         // Created by a person, so it is a confirmed commitment from the start.
         confirmedByHuman: true,
-        completedAt: input.status === "COMPLETED" ? new Date() : null,
+        completedAt: status === "COMPLETED" ? new Date() : null,
         // Created together with the task, so they land in one write and the
         // task never exists for a moment without the steps it was typed with.
         subtasks: {
@@ -202,6 +260,9 @@ const updateInput = z.object({
   dueDate: taskFields.dueDate.optional(),
   estimateMinutes: taskFields.estimateMinutes.optional(),
   sourceMeetingId: taskFields.sourceMeetingId.optional(),
+  goal: taskFields.goal.optional(),
+  flowchartId: taskFields.flowchartId.optional(),
+  pmReviewerMemberId: taskFields.pmReviewerMemberId.optional(),
 });
 
 export type TaskUpdateInput = z.input<typeof updateInput>;
@@ -225,6 +286,39 @@ export async function updateTask(raw: TaskUpdateInput): Promise<ActionResult<Tas
     }
     if (changes.spaceId) {
       await assertSpaceInWorkspace(changes.spaceId, session.workspace.id);
+    }
+    if (changes.pmReviewerMemberId) {
+      await assertMemberInWorkspace(changes.pmReviewerMemberId, session.workspace.id);
+    }
+    if (changes.flowchartId) {
+      await assertFlowchartInWorkspace(changes.flowchartId, session.workspace.id);
+    }
+
+    // What the process rules say about this change. A task is a process by
+    // where it is filed, so a move between sections can turn the rules on or
+    // off, and the status has to follow.
+    const process = await loadProcessTask(id, session.workspace.id);
+    if (!process) return fail(await message("errors.task.goneShort"));
+    const moving = changes.spaceId !== undefined && changes.spaceId !== before.spaceId;
+    const spaceAfter = moving ? await processSpace(changes.spaceId, session.workspace.id) : null;
+    const processAfter = moving ? (spaceAfter?.isProcess ?? false) : process.isProcess;
+
+    const touchesContent =
+      changes.goal !== undefined ||
+      changes.flowchartId !== undefined ||
+      changes.pmReviewerMemberId !== undefined;
+    // Its content, and taking it out of the section that makes it a process,
+    // are the author's and the PM's to change.
+    if (process.isProcess && (touchesContent || moving)) assertCanEdit(process, session.member.id);
+
+    if (changes.status !== undefined && (process.isProcess || processAfter)) {
+      // The drawer and the board both send the status they already show when
+      // something else changed; only an actual change is refused.
+      if (changes.status !== before.status) throw new ProcessError("errors.process.statusByGate");
+      delete changes.status;
+    }
+    if (changes.status !== undefined && isProcessStatus(changes.status)) {
+      return fail(await message("errors.status.gone"));
     }
 
     // The owner is never also a co-assignee. Whichever side of that pair
@@ -259,6 +353,25 @@ export async function updateTask(raw: TaskUpdateInput): Promise<ActionResult<Tas
     if (changes.labels !== undefined) data.labels = changes.labels;
     if (changes.estimateMinutes !== undefined) data.estimateMinutes = changes.estimateMinutes;
     if (changes.dueDate !== undefined) data.dueDate = parseDateInput(changes.dueDate);
+    if (changes.goal !== undefined) data.goal = changes.goal?.trim() || null;
+    if (changes.pmReviewerMemberId !== undefined) data.pmReviewerMemberId = changes.pmReviewerMemberId;
+    const flowSwapped =
+      changes.flowchartId !== undefined && changes.flowchartId !== process.flowchartId;
+    if (flowSwapped) data.flowchartId = changes.flowchartId;
+
+    if (moving && processAfter && !process.isProcess) {
+      // Filed into a process section: it is a draft, reviewed by that
+      // section's PM unless the task already names one.
+      data.status = STAGE_STATUS.DRAFT;
+      data.completedAt = null;
+      if (!process.pmReviewerMemberId && changes.pmReviewerMemberId === undefined) {
+        data.pmReviewerMemberId = spaceAfter?.pmReviewerMemberId ?? null;
+      }
+    } else if (moving && !processAfter && isProcessStatus(before.status)) {
+      // Taken out of one: a review stage means nothing on an ordinary board.
+      data.status = "TODO";
+      data.completedAt = null;
+    }
     const statusDefs =
       changes.status !== undefined
         ? await assertStatusInWorkspace(changes.status, session.workspace.id)
@@ -358,6 +471,34 @@ export async function updateTask(raw: TaskUpdateInput): Promise<ActionResult<Tas
       });
     }
 
+    if (changes.goal !== undefined && (changes.goal?.trim() || null) !== process.goal) {
+      entries.push({ type: "TASK_UPDATED", summary: `edited the goal of “${before.title}”` });
+    }
+    if (flowSwapped) {
+      entries.push({
+        type: "TASK_UPDATED",
+        summary: changes.flowchartId
+          ? `attached a flow to “${before.title}”`
+          : `removed the flow from “${before.title}”`,
+        meta: { field: "flowchart", from: process.flowchartId, to: changes.flowchartId },
+      });
+    }
+    if (
+      changes.pmReviewerMemberId !== undefined &&
+      changes.pmReviewerMemberId !== process.pmReviewerMemberId
+    ) {
+      const name = changes.pmReviewerMemberId
+        ? (await assertMemberInWorkspace(changes.pmReviewerMemberId, session.workspace.id)).user.name
+        : null;
+      entries.push({
+        type: "TASK_UPDATED",
+        summary: name
+          ? `made ${name} the PM reviewer of “${before.title}”`
+          : `cleared the PM reviewer of “${before.title}”`,
+        meta: { field: "pmReviewer", from: process.pmReviewerMemberId, to: changes.pmReviewerMemberId },
+      });
+    }
+
     if (changes.dueDate !== undefined) {
       const next = parseDateInput(changes.dueDate);
       const changed = (before.dueDate?.getTime() ?? null) !== (next?.getTime() ?? null);
@@ -385,6 +526,12 @@ export async function updateTask(raw: TaskUpdateInput): Promise<ActionResult<Tas
         taskId: id,
         metadata: entry.meta,
       });
+    }
+
+    // A different flow is a changed flow: anything already agreed on the old
+    // one goes back to be agreed again.
+    if (flowSwapped && processAfter && process.stage && actionFitsStage("REOPEN", process.stage)) {
+      await afterFlowSwapped({ taskId: id, actorMemberId: session.member.id });
     }
 
     const task = await getTask(id, session.workspace.id);
@@ -474,6 +621,9 @@ export async function deleteTask(id: string): Promise<ActionResult<undefined>> {
   return guarded(async () => {
     const session = await requireSessionForAction();
     const before = await assertTaskInWorkspace(id, session.workspace.id);
+    // Deleting a process deletes what was reviewed, so it is not everyone's to do.
+    const process = await loadProcessTask(id, session.workspace.id);
+    if (process) assertCanEdit(process, session.member.id);
 
     await db.task.delete({ where: { id } });
 

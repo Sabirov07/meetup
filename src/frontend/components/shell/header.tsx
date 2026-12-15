@@ -60,6 +60,19 @@ const alertPresentation: Record<
     title: "alerts.transcripts.title",
     detail: "alerts.transcripts.detail",
   },
+  // Both carry their own link: it depends on which task, or which section.
+  processReview: {
+    href: "/all-tasks",
+    tone: "tone-accent",
+    title: "alerts.processReview.title",
+    detail: "alerts.processReview.detail",
+  },
+  processChanges: {
+    href: "/all-tasks",
+    tone: "tone-warning",
+    title: "alerts.processChanges.title",
+    detail: "alerts.processChanges.detail",
+  },
 };
 
 export function Header({
@@ -184,7 +197,7 @@ export function Header({
                   return (
                     <Link
                       key={alert.id}
-                      href={presentation.href}
+                      href={alert.href ?? presentation.href}
                       className="flex items-start gap-2 border-b border-line px-3 py-2 transition-colors last:border-b-0 hover:bg-hover"
                     >
                       <span

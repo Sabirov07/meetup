@@ -17,7 +17,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { deleteFlowchart, updateFlowchart } from "@/backend/actions/flowcharts";
@@ -64,6 +64,9 @@ export function FlowchartEditor({ chart: initial }: { chart: FlowchartView }) {
   const router = useRouter();
   const t = useT();
   const tx = useTx();
+  // Opened from a process task to edit its flow: the way back is the task,
+  // not the list of charts the person never came from.
+  const fromTask = useSearchParams().get("task");
 
   const [chart, setChart] = useState(initial);
   const [titleDraft, setTitleDraft] = useState(initial.title);
@@ -226,11 +229,11 @@ export function FlowchartEditor({ chart: initial }: { chart: FlowchartView }) {
       <div className="shrink-0 border-b border-line px-3 py-2.5 sm:px-4">
         <div className="flex items-center justify-between gap-2">
           <Link
-            href="/flowcharts"
+            href={fromTask ? `/all-tasks?task=${encodeURIComponent(fromTask)}` : "/flowcharts"}
             className="flex items-center gap-1.5 text-2xs text-text-muted transition-colors hover:text-text"
           >
             <ArrowLeft className="h-3 w-3" />
-            {t("flowcharts.heading")}
+            {t(fromTask ? "process.flow.backToTask" : "flowcharts.heading")}
           </Link>
           <div className="flex items-center gap-1.5">
             <SaveBadge state={state} />

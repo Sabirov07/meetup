@@ -19,17 +19,22 @@ import type { SpaceSummary } from "@/shared/domain/types";
  * disciplines would otherwise fire two dozen round trips to render a list of
  * links.
  */
+const spaceSelect = {
+  id: true,
+  name: true,
+  colorToken: true,
+  description: true,
+  position: true,
+  isProcess: true,
+  pmReviewerMemberId: true,
+  ceoMemberId: true,
+} as const;
+
 export async function listSpaces(workspaceId: string): Promise<SpaceSummary[]> {
   const [rows, open, total] = await Promise.all([
     db.space.findMany({
       where: { workspaceId },
-      select: {
-        id: true,
-        name: true,
-        colorToken: true,
-        description: true,
-        position: true,
-      },
+      select: spaceSelect,
       orderBy: [{ position: "asc" }, { createdAt: "asc" }],
     }),
     db.task.groupBy({
@@ -55,11 +60,7 @@ export async function listSpaces(workspaceId: string): Promise<SpaceSummary[]> {
   const totalBy = tally(total);
 
   return rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    colorToken: row.colorToken,
-    description: row.description,
-    position: row.position,
+    ...row,
     openTasks: openBy.get(row.id) ?? 0,
     totalTasks: totalBy.get(row.id) ?? 0,
   }));
@@ -73,13 +74,7 @@ export async function getSpace(
   const [row, openTasks, totalTasks] = await Promise.all([
     db.space.findFirst({
       where: { id: spaceId, workspaceId },
-      select: {
-        id: true,
-        name: true,
-        colorToken: true,
-        description: true,
-        position: true,
-      },
+      select: spaceSelect,
     }),
     db.task.count({ where: { workspaceId, spaceId, status: { not: "COMPLETED" } } }),
     db.task.count({ where: { workspaceId, spaceId } }),
@@ -87,15 +82,7 @@ export async function getSpace(
 
   if (!row) return null;
 
-  return {
-    id: row.id,
-    name: row.name,
-    colorToken: row.colorToken,
-    description: row.description,
-    position: row.position,
-    openTasks,
-    totalTasks,
-  };
+  return { ...row, openTasks, totalTasks };
 }
 
 /** How many open tasks belong to no section at all. */

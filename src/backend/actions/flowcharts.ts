@@ -8,6 +8,13 @@ import { getFlowchart, listFlowcharts } from "@/backend/data/flowcharts";
 import { flowchartDocumentSchema, starterDocument } from "@/shared/domain/flowchart";
 import type { FlowchartSummary, FlowchartView } from "@/shared/domain/types";
 import { message } from "@/backend/i18n/message";
+import {
+  afterFlowSaved,
+  assertCanEditFlow,
+  processTaskIdsOn,
+  storedFlow,
+} from "@/backend/process/flow";
+import { reopenForFlowChange } from "@/backend/process/gates";
 import { fail, guarded, ok, type ActionResult } from "./shared";
 
 /**
@@ -16,6 +23,10 @@ import { fail, guarded, ok, type ActionResult } from "./shared";
  * Like a knowledge page, a flowchart belongs to the workspace rather than to a
  * person: any member may draw on it or delete it. The one check on every call
  * is that the chart is in the caller's workspace.
+ *
+ * The exception is a chart that is the flow of a process task. Its boxes and
+ * arrows are what the team agreed to, so only that task's author and PM
+ * reviewer may change them, and a change sends the task back to flow review.
  */
 
 const TITLE_MAX = 200;
@@ -92,6 +103,9 @@ export async function updateFlowchart(
     const { id, ...changes } = parsed.data;
     await assertInWorkspace(id, session.workspace.id);
 
+    const before = changes.document !== undefined ? await storedFlow(id) : null;
+    if (changes.document !== undefined) await assertCanEditFlow(id, session.member.id);
+
     const data: Record<string, unknown> = {};
     if (changes.title !== undefined) data.title = changes.title;
     if (changes.description !== undefined) data.description = changes.description || null;
@@ -102,12 +116,23 @@ export async function updateFlowchart(
       await db.flowchart.update({ where: { id }, data });
     }
 
+    const reopened =
+      before && changes.document !== undefined
+        ? await afterFlowSaved({
+            flowchartId: id,
+            before,
+            after: changes.document,
+            actorMemberId: session.member.id,
+          })
+        : [];
+
     const chart = await getFlowchart(id, session.workspace.id);
     if (!chart) return fail(await message("errors.flowchart.goneShort"));
     // The canvas keeps its own copy and saves on a timer; a refresh on every
     // save would re-render the segment under the person's hand. The metadata
-    // writes (title, description) are the ones worth re-reading.
-    if (changes.document === undefined) refresh();
+    // writes (title, description) are the ones worth re-reading — and so is a
+    // save that just moved a task back to flow review.
+    if (changes.document === undefined || reopened.length > 0) refresh();
     return ok(chart);
   });
 }
@@ -116,7 +141,11 @@ export async function deleteFlowchart(id: string): Promise<ActionResult<undefine
   return guarded(async () => {
     const session = await requireSessionForAction();
     await assertInWorkspace(id, session.workspace.id);
+    await assertCanEditFlow(id, session.member.id);
+    // Deleting a process's flow is changing it, in the bluntest way there is.
+    const taskIds = await processTaskIdsOn(id);
     await db.flowchart.delete({ where: { id } });
+    await reopenForFlowChange({ taskIds, actorMemberId: session.member.id });
     refresh();
     return ok(undefined);
   });

@@ -18,6 +18,7 @@ import { flowcharts } from "./flowcharts";
 import { team } from "./team";
 import { spaces } from "./spaces";
 import { discussion } from "./discussion";
+import { process } from "./process";
 
 /**
  * Every translatable string in the product, in one object.
@@ -47,4 +48,5 @@ export const strings = {
   ...team,
   ...spaces,
   ...discussion,
+  ...process,
 } as const;

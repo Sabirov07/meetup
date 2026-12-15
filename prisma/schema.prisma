@@ -170,6 +170,21 @@ enum RecommendationStatus {
   RESOLVED
 }
 
+/// Who performs one step of a process: the person the flow is drawn for.
+enum StepActor {
+  CLIENT
+  SUPPLIER
+  ADMIN
+  SYSTEM
+}
+
+/// Whether a step's screenshot is a drawing of what will be built, or a
+/// capture of what was. CEO review only counts the second.
+enum ScreenshotKind {
+  MOCK
+  REAL
+}
+
 enum TaskSortMode {
   SMART
   PRIORITY
@@ -226,20 +241,20 @@ model Session {
 }
 
 model UserPreference {
-  id               String       @id @default(cuid())
-  userId           String       @unique
-  defaultSort      TaskSortMode @default(SMART)
-  sidebarCollapsed Boolean      @default(false)
+  id                 String       @id @default(cuid())
+  userId             String       @unique
+  defaultSort        TaskSortMode @default(SMART)
+  sidebarCollapsed   Boolean      @default(false)
   /// Last workspace the person had open. Overwritten by every switch, so it
   /// resumes where they left off and says nothing about which one matters.
-  lastWorkspaceId  String?
+  lastWorkspaceId    String?
   /// The workspace this person treats as their main one, set deliberately
   /// rather than by moving around. It is where a session lands when there is
   /// nothing to resume — which is why an account that belongs to a real team
   /// and an abandoned personal workspace no longer depends on which one
   /// happens to be older.
   primaryWorkspaceId String?
-  updatedAt        DateTime     @updatedAt
+  updatedAt          DateTime     @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -321,6 +336,12 @@ model WorkspaceMember {
   proposalsReviewed    TaskProposal[]       @relation("ProposalReviewer")
   sentInvites          WorkspaceInvite[]    @relation("InviteAuthor")
   createdSpaces        Space[]              @relation("SpaceCreator")
+  pmReviewerOfSpaces   Space[]              @relation("SpacePmReviewer")
+  ceoOfSpaces          Space[]              @relation("SpaceCeo")
+  pmReviewerOfTasks    Task[]               @relation("TaskPmReviewer")
+  flowApprovals        Task[]               @relation("TaskFlowApprover")
+  pmApprovals          Task[]               @relation("TaskPmApprover")
+  ceoApprovals         Task[]               @relation("TaskCeoApprover")
 
   @@unique([workspaceId, userId])
   @@index([workspaceId])
@@ -343,16 +364,16 @@ model WorkspaceMember {
 /// a general "anyone with this link may join", which is what makes it usable
 /// over chat where addresses are not known in advance.
 model WorkspaceInvite {
-  id          String       @id @default(cuid())
+  id          String        @id @default(cuid())
   workspaceId String
-  token       String       @unique
+  token       String        @unique
   /// Lower-cased. Null means the link is not tied to one person.
   email       String?
   role        WorkspaceRole @default(ADMINISTRATOR)
   /// Pre-filled on the membership this invite creates, so a new joiner shows up
   /// in the team list already labelled rather than as an untitled stranger.
   jobTitle    String?
-  status      InviteStatus @default(PENDING)
+  status      InviteStatus  @default(PENDING)
 
   invitedByMemberId String?
   /// Who actually used it. Kept after acceptance for the audit trail.
@@ -370,7 +391,6 @@ model WorkspaceInvite {
   @@index([email])
   @@map("workspace_invites")
 }
-
 
 /// A section of a workspace — "Front end", "Design", "Back end".
 ///
@@ -396,13 +416,25 @@ model Space {
   /// between two others without renumbering the rest.
   position    Float   @default(0)
 
+  /// A process section: its tasks show the Goal, Flow, Steps-with-screenshots
+  /// and Review blocks, and move through the six process statuses instead of
+  /// the workspace's own. A flag on the section rather than on the task, so
+  /// turning the blocks on somewhere else is one switch and no task moves.
+  isProcess          Boolean @default(false)
+  /// Who reviews a process filed here unless the task names someone else.
+  pmReviewerMemberId String?
+  /// Who gives the final approval that makes a process Done.
+  ceoMemberId        String?
+
   createdByMemberId String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  createdBy WorkspaceMember? @relation("SpaceCreator", fields: [createdByMemberId], references: [id], onDelete: SetNull)
-  tasks     Task[]
+  workspace  Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy  WorkspaceMember? @relation("SpaceCreator", fields: [createdByMemberId], references: [id], onDelete: SetNull)
+  pmReviewer WorkspaceMember? @relation("SpacePmReviewer", fields: [pmReviewerMemberId], references: [id], onDelete: SetNull)
+  ceo        WorkspaceMember? @relation("SpaceCeo", fields: [ceoMemberId], references: [id], onDelete: SetNull)
+  tasks      Task[]
 
   /// Two spaces with the same name in one sidebar are a bug report waiting to
   /// happen. Across workspaces the names repeat freely.
@@ -666,15 +698,47 @@ model Task {
   /// Explicit user ordering, used only while sort mode is MANUAL.
   manualOrder Float?
 
+  // -- Process blocks. Shown only while the task sits in a process section
+  // (`Space.isProcess`); kept on every task so moving one in or out of such a
+  // section never loses what was written.
+
+  /// Two or three lines: what this process solves, and why.
+  goal               String?
+  /// The flowchart drawn inside the task. The chart stays an ordinary
+  /// flowchart in the library, so it is edited on the same canvas.
+  flowchartId        String?
+  /// The one PM who reviews this process. Copied from the section when the
+  /// task is filed there, so changing the section's default later does not
+  /// quietly reassign reviews already under way.
+  pmReviewerMemberId String?
+
+  /// The three gates, each a who and a when. Cleared when the process goes
+  /// back to an earlier stage: an approval is for the version it was given to.
+  flowApprovedByMemberId String?
+  flowApprovedAt         DateTime?
+  pmApprovedByMemberId   String?
+  pmApprovedAt           DateTime?
+  ceoApprovedByMemberId  String?
+  ceoApprovedAt          DateTime?
+
+  /// The read-only library page saved from this task when the CEO approved it.
+  knowledgeDocId String? @unique
+
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   completedAt DateTime?
 
-  workspace     Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  space         Space?           @relation(fields: [spaceId], references: [id], onDelete: SetNull)
-  owner         WorkspaceMember? @relation("TaskOwner", fields: [ownerMemberId], references: [id], onDelete: SetNull)
-  creator       WorkspaceMember? @relation("TaskCreator", fields: [creatorMemberId], references: [id], onDelete: SetNull)
-  sourceMeeting Meeting?         @relation(fields: [sourceMeetingId], references: [id], onDelete: SetNull)
+  workspace      Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  space          Space?           @relation(fields: [spaceId], references: [id], onDelete: SetNull)
+  owner          WorkspaceMember? @relation("TaskOwner", fields: [ownerMemberId], references: [id], onDelete: SetNull)
+  creator        WorkspaceMember? @relation("TaskCreator", fields: [creatorMemberId], references: [id], onDelete: SetNull)
+  sourceMeeting  Meeting?         @relation(fields: [sourceMeetingId], references: [id], onDelete: SetNull)
+  flowchart      Flowchart?       @relation(fields: [flowchartId], references: [id], onDelete: SetNull)
+  pmReviewer     WorkspaceMember? @relation("TaskPmReviewer", fields: [pmReviewerMemberId], references: [id], onDelete: SetNull)
+  flowApprovedBy WorkspaceMember? @relation("TaskFlowApprover", fields: [flowApprovedByMemberId], references: [id], onDelete: SetNull)
+  pmApprovedBy   WorkspaceMember? @relation("TaskPmApprover", fields: [pmApprovedByMemberId], references: [id], onDelete: SetNull)
+  ceoApprovedBy  WorkspaceMember? @relation("TaskCeoApprover", fields: [ceoApprovedByMemberId], references: [id], onDelete: SetNull)
+  knowledgeDoc   KnowledgeDoc?    @relation(fields: [knowledgeDocId], references: [id], onDelete: SetNull)
 
   /// Tasks this one is waiting on.
   dependencies TaskDependency[] @relation("DependentTask")
@@ -693,6 +757,7 @@ model Task {
   @@index([workspaceId, ownerMemberId, status])
   @@index([workspaceId, dueDate])
   @@index([spaceId, status])
+  @@index([flowchartId])
   @@map("tasks")
 }
 
@@ -720,7 +785,10 @@ model TaskAssignee {
 /// One stage a task can be in, per workspace.
 ///
 /// The four built-ins are rows too, so they can be reordered alongside the
-/// custom ones. A built-in has no label of its own — the UI translates its
+/// custom ones. So are the five process stages (`PROCESS_*`, see
+/// shared/domain/process.ts), written the first time a workspace gets a
+/// process section: they are built-in as well, and shown only where process
+/// tasks are. A built-in has no label of its own — the UI translates its
 /// key — and cannot be deleted. Deleting a custom status moves its tasks back
 /// to TODO; nothing is lost with the column.
 model TaskStatusDefinition {
@@ -774,25 +842,59 @@ model TaskDependency {
 /// `position` is sparse and hand-assignable, so a step can be dropped between
 /// two others without renumbering the rest.
 model Subtask {
-  id          String    @id @default(cuid())
-  taskId      String
-  title       String
-  done        Boolean   @default(false)
-  position    Float     @default(0)
+  id               String     @id @default(cuid())
+  taskId           String
+  title            String
+  done             Boolean    @default(false)
+  position         Float      @default(0)
   /// When it was ticked. Kept so "finished this morning" stays true after a
   /// later edit to the title.
-  completedAt DateTime?
+  completedAt      DateTime?
   /// Who is doing this one step, when that differs from the task's owner.
   assigneeMemberId String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  /// The box in the task's flowchart this step describes, so clicking the box
+  /// opens the step. A node id inside `Flowchart.document`, which is JSON, so
+  /// there is no foreign key: a box that has since been deleted simply leaves
+  /// the step unlinked.
+  flowNodeId       String?
+  /// Who performs the step in the process being described.
+  actor            StepActor?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
 
-  task     Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  assignee WorkspaceMember? @relation("SubtaskAssignee", fields: [assigneeMemberId], references: [id], onDelete: SetNull)
+  task        Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  assignee    WorkspaceMember? @relation("SubtaskAssignee", fields: [assigneeMemberId], references: [id], onDelete: SetNull)
+  screenshots StepScreenshot[]
 
   @@index([taskId, position])
   @@index([assigneeMemberId])
   @@map("subtasks")
+}
+
+/// One screenshot on a step, in the order the step is read.
+///
+/// The image itself is an `Attachment` on the step's task, so it is stored,
+/// size-capped and served by exactly the path every other image in the app
+/// takes — and is covered by the same workspace check. This row adds what an
+/// embedded image does not have: which step it belongs to, where it sits in
+/// that step's strip, what it shows, and whether it is a mock of the screen
+/// (fine while the flow is being agreed) or the real thing (what CEO review
+/// needs).
+model StepScreenshot {
+  id           String         @id @default(cuid())
+  subtaskId    String
+  attachmentId String         @unique
+  caption      String?
+  /// Sparse, like a step's own position.
+  position     Float          @default(0)
+  kind         ScreenshotKind @default(REAL)
+  createdAt    DateTime       @default(now())
+
+  subtask    Subtask    @relation(fields: [subtaskId], references: [id], onDelete: Cascade)
+  attachment Attachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+
+  @@index([subtaskId, position])
+  @@map("step_screenshots")
 }
 
 /// An image embedded in a document body — a task's, or a knowledge page's.
@@ -824,10 +926,12 @@ model Attachment {
   data               Bytes
   createdAt          DateTime @default(now())
 
-  workspace    Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  task         Task?            @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  knowledgeDoc KnowledgeDoc?    @relation(fields: [knowledgeDocId], references: [id], onDelete: Cascade)
-  uploadedBy   WorkspaceMember? @relation(fields: [uploadedByMemberId], references: [id], onDelete: SetNull)
+  workspace      Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  task           Task?            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  knowledgeDoc   KnowledgeDoc?    @relation(fields: [knowledgeDocId], references: [id], onDelete: Cascade)
+  uploadedBy     WorkspaceMember? @relation(fields: [uploadedByMemberId], references: [id], onDelete: SetNull)
+  /// Set when this image is a step's screenshot rather than part of a body.
+  stepScreenshot StepScreenshot?
 
   @@index([taskId, createdAt])
   @@index([knowledgeDocId, createdAt])
@@ -843,35 +947,35 @@ model Attachment {
 /// apart: an assistant message has no author, and a null `authorMemberId` on a
 /// MESSAGE means the person who wrote it has since left the workspace.
 model TaskComment {
-  id             String      @id @default(cuid())
-  taskId         String
-  authorMemberId String?
-  kind           CommentKind @default(MESSAGE)
-  body           String
+  id                 String      @id @default(cuid())
+  taskId             String
+  authorMemberId     String?
+  kind               CommentKind @default(MESSAGE)
+  body               String
   /// Members named with an @mention, resolved when the message was posted.
   ///
   /// Stored rather than re-derived on read because a mention is a record of
   /// who was called into the conversation at that moment: renaming someone, or
   /// their leaving, must not quietly rewrite who was asked.
-  mentionedMemberIds String[] @default([])
+  mentionedMemberIds String[]    @default([])
   /// Whether the message addressed the assistant with `@ai`.
-  mentionsAi     Boolean     @default(false)
+  mentionsAi         Boolean     @default(false)
   /// For an assistant message, the message it answers.
-  answersId      String?     @unique
+  answersId          String?     @unique
   /// For an assistant message: its recommendations, risks, open questions and
   /// the interface sketch, shaped by `Advice` in `shared/domain/sketch.ts`.
   ///
   /// Held as JSON rather than as tables because none of it is ever queried —
   /// it is read back only to re-render the one message it belongs to, and its
   /// shape is owned by the model schema that produced it.
-  advice         Json?
+  advice             Json?
   /// The model that answered, so an old reply is not mistaken for this one's.
-  model          String?
-  createdAt      DateTime    @default(now())
+  model              String?
+  createdAt          DateTime    @default(now())
   /// When the author last changed the text. Null until they do: a thread
   /// where every message was edited at the moment it was posted would hide
   /// the edits that matter.
-  editedAt       DateTime?
+  editedAt           DateTime?
 
   task    Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
   author  WorkspaceMember? @relation(fields: [authorMemberId], references: [id], onDelete: SetNull)
@@ -939,28 +1043,54 @@ model KnowledgeDoc {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  createdBy   WorkspaceMember? @relation("KnowledgeAuthor", fields: [createdByMemberId], references: [id], onDelete: SetNull)
-  updatedBy   WorkspaceMember? @relation("KnowledgeEditor", fields: [updatedByMemberId], references: [id], onDelete: SetNull)
+  workspace   Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy   WorkspaceMember?      @relation("KnowledgeAuthor", fields: [createdByMemberId], references: [id], onDelete: SetNull)
+  updatedBy   WorkspaceMember?      @relation("KnowledgeEditor", fields: [updatedByMemberId], references: [id], onDelete: SetNull)
   attachments Attachment[]
   activity    ActivityEvent[]
+  /// The process this page was saved from, when it was. Such a page is
+  /// read-only: it changes when the process is approved again, not by hand.
+  sourceTask  Task?
+  versions    KnowledgeDocVersion[]
 
   @@index([workspaceId, updatedAt])
   @@index([workspaceId, isPinned])
   @@map("knowledge_docs")
 }
 
+/// What a process page said before the process was changed and approved again.
+///
+/// Only pages saved from a task have versions: a hand-written page is edited
+/// in place and autosaved, and a history of every pause in typing would be
+/// noise. A process page changes a few times in its life, each time on an
+/// approval, so each earlier state is worth keeping whole.
+model KnowledgeDocVersion {
+  id             String   @id @default(cuid())
+  knowledgeDocId String
+  title          String
+  body           String?
+  /// When this version became the page — the approval it was saved on.
+  publishedAt    DateTime
+  /// When it was replaced.
+  createdAt      DateTime @default(now())
+
+  knowledgeDoc KnowledgeDoc @relation(fields: [knowledgeDocId], references: [id], onDelete: Cascade)
+
+  @@index([knowledgeDocId, createdAt])
+  @@map("knowledge_doc_versions")
+}
+
 /// A process drawn as boxes and arrows: the shape of how work moves, kept
 /// next to the pages that describe it in words.
 model Flowchart {
-  id          String   @id @default(cuid())
+  id          String  @id @default(cuid())
   workspaceId String
   title       String
   description String?
   /// The diagram itself — `FlowchartDocument` in shared/domain/flowchart.ts:
   /// nodes with a kind, a label and a position, and the edges between them.
   /// JSON rather than tables because a diagram is read and written whole.
-  document    Json     @default("{\"nodes\":[],\"edges\":[]}")
+  document    Json    @default("{\"nodes\":[],\"edges\":[]}")
 
   createdByMemberId String?
   updatedByMemberId String?
@@ -971,6 +1101,8 @@ model Flowchart {
   workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   createdBy WorkspaceMember? @relation("FlowchartAuthor", fields: [createdByMemberId], references: [id], onDelete: SetNull)
   updatedBy WorkspaceMember? @relation("FlowchartEditor", fields: [updatedByMemberId], references: [id], onDelete: SetNull)
+  /// Process tasks this chart is the flow of.
+  tasks     Task[]
 
   @@index([workspaceId, updatedAt])
   @@map("flowcharts")

@@ -18,6 +18,8 @@
  * failure mode for a field people paste into.
  */
 
+import { FLOW_FENCE } from "../domain/process";
+
 export type InlineNode =
   | { kind: "text"; value: string }
   /** A single newline inside a paragraph, kept so typed line breaks survive. */
@@ -500,7 +502,9 @@ export function plainText(markdown: string | null | undefined): string {
         }
         break;
       case "code":
-        out.push(block.value, "\n");
+        // A process page embeds its flow as a fenced block of JSON. That is a
+        // drawing, not prose: it has no place in an excerpt or a word count.
+        if (block.language !== FLOW_FENCE) out.push(block.value, "\n");
         break;
       case "figure":
       case "divider":

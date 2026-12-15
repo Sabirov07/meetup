@@ -3,7 +3,8 @@
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { db, isUniqueViolationOn } from "@/backend/db";
-import { requireSessionForAction } from "@/backend/auth/guards";
+import { assertMemberInWorkspace, requireSessionForAction } from "@/backend/auth/guards";
+import { applyProcessFlag } from "@/backend/process/sections";
 import { getSpace, listSpaces } from "@/backend/data/spaces";
 import { message } from "@/backend/i18n/message";
 import { ACCENT_TOKENS, type SpaceSummary } from "@/shared/domain/types";
@@ -33,16 +34,57 @@ const POSITION_STEP = 100;
 async function assertSpaceInWorkspace(id: string, workspaceId: string) {
   const space = await db.space.findFirst({
     where: { id, workspaceId },
-    select: { id: true, name: true, colorToken: true, description: true },
+    select: { id: true, name: true, colorToken: true, description: true, isProcess: true },
   });
   if (!space) throw new Error(await message("errors.space.gone"));
   return space;
+}
+
+/**
+ * What makes a section a process section, and who holds its two gates.
+ *
+ * These three are an administrator's to set. Everything else about a section
+ * is shared housekeeping, but naming the person whose approval finishes a
+ * process is deciding who can approve — and a rule anyone could point at
+ * themselves would not be a rule.
+ */
+const processFields = {
+  isProcess: z.boolean().optional(),
+  pmReviewerMemberId: z.string().min(1).nullable().optional(),
+  ceoMemberId: z.string().min(1).nullable().optional(),
+};
+
+type ProcessFields = {
+  isProcess?: boolean;
+  pmReviewerMemberId?: string | null;
+  ceoMemberId?: string | null;
+};
+
+function touchesProcess(input: ProcessFields): boolean {
+  return (
+    input.isProcess !== undefined ||
+    input.pmReviewerMemberId !== undefined ||
+    input.ceoMemberId !== undefined
+  );
+}
+
+async function assertProcessFields(
+  input: ProcessFields,
+  session: Awaited<ReturnType<typeof requireSessionForAction>>,
+) {
+  if (!touchesProcess(input)) return;
+  if (session.member.role !== "ADMINISTRATOR") throw new Error(await message("errors.adminOnly"));
+  if (input.pmReviewerMemberId) {
+    await assertMemberInWorkspace(input.pmReviewerMemberId, session.workspace.id);
+  }
+  if (input.ceoMemberId) await assertMemberInWorkspace(input.ceoMemberId, session.workspace.id);
 }
 
 const createInput = z.object({
   name: z.string().trim().min(1, "errors.space.needsName").max(NAME_MAX),
   colorToken: z.enum(ACCENT_TOKENS).optional(),
   description: z.string().trim().max(DESCRIPTION_MAX).nullable().optional(),
+  ...processFields,
 });
 
 export async function createSpace(
@@ -55,6 +97,7 @@ export async function createSpace(
       return fail(await issue(parsed.error.issues[0]?.message, "errors.space.invalid"));
     }
     const input = parsed.data;
+    await assertProcessFields(input, session);
 
     const last = await db.space.findFirst({
       where: { workspaceId: session.workspace.id },
@@ -72,6 +115,8 @@ export async function createSpace(
           description: input.description?.trim() || null,
           position: (last?.position ?? 0) + POSITION_STEP,
           createdByMemberId: session.member.id,
+          pmReviewerMemberId: input.pmReviewerMemberId ?? null,
+          ceoMemberId: input.ceoMemberId ?? null,
         },
         select: { id: true },
       });
@@ -84,11 +129,17 @@ export async function createSpace(
       throw error;
     }
 
+    if (input.isProcess) {
+      await applyProcessFlag({ spaceId: created.id, workspaceId: session.workspace.id, isProcess: true });
+    }
+
     await logActivity({
       workspaceId: session.workspace.id,
       actorMemberId: session.member.id,
       type: "SPACE_CREATED",
-      summary: `created the “${input.name}” section`,
+      summary: input.isProcess
+        ? `created the “${input.name}” process section`
+        : `created the “${input.name}” section`,
       metadata: { space: input.name },
     });
 
@@ -112,6 +163,7 @@ const updateInput = z.object({
   name: z.string().trim().min(1, "errors.space.needsName").max(NAME_MAX).optional(),
   colorToken: z.enum(ACCENT_TOKENS).optional(),
   description: z.string().trim().max(DESCRIPTION_MAX).nullable().optional(),
+  ...processFields,
 });
 
 export async function updateSpace(
@@ -126,6 +178,7 @@ export async function updateSpace(
 
     const { id, ...changes } = parsed.data;
     const before = await assertSpaceInWorkspace(id, session.workspace.id);
+    await assertProcessFields(changes, session);
 
     const data: Record<string, unknown> = {};
     if (changes.name !== undefined) data.name = changes.name;
@@ -133,19 +186,31 @@ export async function updateSpace(
     if (changes.description !== undefined) {
       data.description = changes.description?.trim() || null;
     }
+    if (changes.pmReviewerMemberId !== undefined) data.pmReviewerMemberId = changes.pmReviewerMemberId;
+    if (changes.ceoMemberId !== undefined) data.ceoMemberId = changes.ceoMemberId;
+    // Not part of `data`: the flag is written by `applyProcessFlag` below,
+    // together with what it does to the statuses of the tasks inside.
+    const flagChanged = changes.isProcess !== undefined && changes.isProcess !== before.isProcess;
 
-    if (Object.keys(data).length === 0) {
+    if (Object.keys(data).length === 0 && !flagChanged) {
       const unchanged = await getSpace(id, session.workspace.id);
       return unchanged ? ok(unchanged) : fail(await message("errors.space.gone"));
     }
 
     try {
-      await db.space.update({ where: { id }, data });
+      if (Object.keys(data).length > 0) await db.space.update({ where: { id }, data });
     } catch (error) {
       if (isUniqueViolationOn(error, "name")) {
         return fail(await message("errors.space.nameTaken"));
       }
       throw error;
+    }
+    if (flagChanged) {
+      await applyProcessFlag({
+        spaceId: id,
+        workspaceId: session.workspace.id,
+        isProcess: changes.isProcess!,
+      });
     }
 
     const renamed = changes.name !== undefined && changes.name !== before.name;
@@ -155,7 +220,11 @@ export async function updateSpace(
       type: "SPACE_UPDATED",
       summary: renamed
         ? `renamed “${before.name}” to “${changes.name}”`
-        : `updated the “${before.name}” section`,
+        : flagChanged
+          ? changes.isProcess
+            ? `made “${before.name}” a process section`
+            : `turned the process blocks off for “${before.name}”`
+          : `updated the “${before.name}” section`,
       metadata: { space: changes.name ?? before.name },
     });
 

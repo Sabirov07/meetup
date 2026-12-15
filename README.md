@@ -210,6 +210,55 @@ A section is a container, not a second kind of access: everyone in the
 workspace sees every section. Access is still the workspace, and only the
 workspace — see the sentence that opens this part of the README.
 
+### Process sections: one task, the whole flow
+
+A process — the paywall, refunds, onboarding a supplier — used to be spread
+over three places: its flow in a flowchart, what was learned in the library,
+the argument in a task. A **process section** puts it on one page.
+
+Switch **Process section** on in a section's settings and name its two
+reviewers. Every task filed there is then the same task page with four more
+blocks, and nothing is duplicated to get them:
+
+- **Goal** — two or three lines: what this solves, and why.
+- **Flow** — an ordinary flowchart, drawn inside the task. Draw it from the
+  steps in one click, pick one you already have, or open it on the canvas for
+  the branches a straight line cannot say. Click a box and its step opens.
+- **Steps with screenshots** — the task's own steps, each with who performs
+  it (client, supplier, admin, system), the box it is drawn as, and an ordered
+  strip of screenshots with captions. A screenshot is a **mock** of the screen
+  before the build or the **real** thing after it, and says which.
+- **Review** — where the task stands and who opened each gate, when.
+
+Such a task does not use the board's statuses. It moves through six stages,
+and three of the moves belong to one named person:
+
+```
+Draft → Flow review → Building → PM review → CEO review → Done
+          PM agrees      ↑          PM approves   CEO approves
+          the flow       └── changes ──┴── sends back ──┘
+```
+
+- The **author** (the task's owner) and the **PM reviewer** can change the
+  goal, flow, steps and screenshots. Everyone else reads and comments — on any
+  block, in the task's one discussion.
+- Only the PM reviewer agrees the flow and approves the build; only the CEO
+  gives the last approval. Nobody can drag or tick a process to a new status.
+- Mocks are fine while the flow is agreed. **CEO review needs a real
+  screenshot on every step.**
+- **Changing the flow after it was agreed sends the task back to flow
+  review**, wherever the chart was edited from. Moving a box does not count;
+  a new box, a different arrow or a reworded label does.
+- A reviewer sees what waits on them under the bell, until they act on it.
+
+When the CEO approves, a clean **read-only page** is saved to the library: the
+goal, the flow as it stood, and each step with its real screenshots. Comments,
+mocks and review history stay in the task. If the process is later changed and
+approved again, the page is rewritten and the earlier version kept.
+
+Turning the switch off hides the blocks and returns tasks in a review stage to
+*To do*; nothing is deleted, and turning it back on brings the blocks back.
+
 ### Who can manage the workspace
 
 **Everyone, by default.** A membership is created as `ADMINISTRATOR`, and so

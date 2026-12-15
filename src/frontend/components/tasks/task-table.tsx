@@ -62,7 +62,8 @@ import {
 } from "@/frontend/components/ui/menu";
 import { ANY_OWNER, UNASSIGNED, zoneId } from "./task-zones";
 import { useTasks } from "./task-store";
-import { useStatusMeta } from "./status-meta";
+import { useStatusMeta, useStatusScope } from "./status-meta";
+import { STAGE_STATUS, isProcessStatus } from "@/shared/domain/process";
 import { StatusManagerButton } from "./status-manager-dialog";
 import { PeopleMenuItems, TaskPeople, usePeopleLabel } from "./task-people";
 
@@ -118,6 +119,11 @@ type Group = {
   items: TaskView[];
   defaults: GroupDefaults;
   /**
+   * No "add task" here. A process is only ever started as a draft, so the
+   * later stages of its flow offer no way to create one in place.
+   */
+  noAdd?: boolean;
+  /**
    * Where a dropped task lands. Only status groups have one: dropping into an
    * "Alice" group would have to leave the status alone, which the board's
    * `zone:<owner>:<status>` targets cannot express.
@@ -139,6 +145,7 @@ export function TaskTable({
 }) {
   const { tasks, members, filters, sort, now } = useTasks();
   const { all: allStatuses } = useStatusMeta();
+  const statusScope = useStatusScope();
   const t = useT();
   const [groupBy, setGroupBy] = useState<GroupBy>("STATUS");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -174,6 +181,9 @@ export function TaskTable({
           marker: <Dot tone={status.tone} />,
           items: visible.filter((task) => task.status === status.key),
           defaults: { status: status.key },
+          noAdd: isProcessStatus(status.key)
+            ? status.key !== STAGE_STATUS.DRAFT
+            : statusScope === "process",
           zone: { owner: ownerFilter ?? ANY_OWNER, status: status.key },
         }));
 
@@ -216,7 +226,7 @@ export function TaskTable({
           },
         ];
     }
-  }, [groupBy, visible, members, ownerFilter, t, allStatuses]);
+  }, [groupBy, visible, members, ownerFilter, t, allStatuses, statusScope]);
 
   // A task typed into a section's or a member's own list belongs to that
   // section or member: the quick-add row has no picker to say otherwise, so
@@ -384,7 +394,7 @@ function GroupSection({
         </button>
         <Count>{group.items.length}</Count>
 
-        {onAdd && (
+        {onAdd && !group.noAdd && (
           <Tooltip content={t("tasks.table.addFull")}>
             <Button
               variant="ghost"
@@ -426,7 +436,7 @@ function GroupSection({
             </p>
           )}
 
-          {quickAdd ? (
+          {group.noAdd ? null : quickAdd ? (
             <QuickAddRow
               defaults={{ ...scopeDefaults, ...group.defaults }}
               onClose={() => setQuickAdd(false)}
@@ -988,11 +998,30 @@ function PriorityCell({ task }: { task: TaskView }) {
 }
 
 function StatusCell({ task }: { task: TaskView }) {
-  const { move } = useTasks();
+  const { move, setOpenTaskId } = useTasks();
   const { meta: statusOf, all: allStatuses } = useStatusMeta();
   const t = useT();
   const meta = statusOf(task.status);
   const label = meta.label;
+
+  // A process's status is where it stands in review. It is changed by the
+  // gate buttons on the task, so the cell opens the task rather than a menu.
+  if (task.process) {
+    return (
+      <CellButton
+        label={t("tasks.table.statusIs", { title: task.title, value: label })}
+        className="w-full"
+        onClick={() => setOpenTaskId(task.id)}
+      >
+        <Badge tone={meta.tone} className="min-w-0 max-w-full shrink">
+          <Dot tone={meta.tone} />
+          <span className="truncate" title={label}>
+            {label}
+          </span>
+        </Badge>
+      </CellButton>
+    );
+  }
 
   return (
     <Menu>

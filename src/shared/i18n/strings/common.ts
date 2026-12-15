@@ -8,6 +8,7 @@ export const common = {
   "common.close": ["Close", "Закрыть"],
   "common.delete": ["Delete", "Удалить"],
   "common.creating": ["Creating…", "Создание…"],
+  "common.loading": ["Loading…", "Загрузка…"],
   "common.add": ["Add", "Добавить"],
   "common.retry": ["Try again", "Попробовать снова"],
   "common.clear": ["Clear", "Очистить"],

@@ -6,6 +6,15 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "--", "-p", "3100"],
       "port": 3100
+    },
+    {
+      "name": "meetup-web-local-db",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "DATABASE_URL=postgresql://127.0.0.1:5432/meetup_dev DIRECT_URL=postgresql://127.0.0.1:5432/meetup_dev APP_URL=http://localhost:3101 npm run dev -- -p 3101"
+      ],
+      "port": 3101
     }
   ]
 }

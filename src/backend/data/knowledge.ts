@@ -32,6 +32,7 @@ function summarise(row: {
   createdAt: Date;
   updatedAt: Date;
   updatedBy: Parameters<typeof toMemberSummary>[0] | null;
+  sourceTask: { id: string } | null;
 }): KnowledgeDocSummary {
   const stats = docStats(row.body);
   const text = plainText(row.body);
@@ -39,6 +40,7 @@ function summarise(row: {
   return {
     id: row.id,
     title: row.title,
+    fromProcess: row.sourceTask !== null,
     excerpt: text.length > EXCERPT_LENGTH ? `${text.slice(0, EXCERPT_LENGTH).trimEnd()}…` : text,
     labels: row.labels,
     isPinned: row.isPinned,
@@ -69,6 +71,7 @@ export async function listKnowledgeDocs(workspaceId: string): Promise<KnowledgeD
       createdAt: true,
       updatedAt: true,
       updatedBy: { select: memberSelect },
+      sourceTask: { select: { id: true } },
     },
     orderBy: [{ isPinned: "desc" }, { updatedAt: "desc" }],
   });
@@ -92,6 +95,11 @@ export async function getKnowledgeDoc(
       updatedAt: true,
       createdBy: { select: memberSelect },
       updatedBy: { select: memberSelect },
+      sourceTask: { select: { id: true, title: true } },
+      versions: {
+        select: { id: true, publishedAt: true, createdAt: true },
+        orderBy: { createdAt: "desc" },
+      },
     },
   });
   if (!row) return null;
@@ -100,7 +108,25 @@ export async function getKnowledgeDoc(
     ...summarise(row),
     body: row.body,
     createdBy: row.createdBy ? toMemberSummary(row.createdBy) : null,
+    sourceTask: row.sourceTask,
+    versions: row.versions.map((version) => ({
+      id: version.id,
+      publishedAt: version.publishedAt.toISOString(),
+      replacedAt: version.createdAt.toISOString(),
+    })),
   };
+}
+
+/** What a process page said before it was approved again. */
+export async function getKnowledgeDocVersion(
+  versionId: string,
+  workspaceId: string,
+): Promise<{ id: string; title: string; body: string | null; publishedAt: string } | null> {
+  const row = await db.knowledgeDocVersion.findFirst({
+    where: { id: versionId, knowledgeDoc: { workspaceId } },
+    select: { id: true, title: true, body: true, publishedAt: true },
+  });
+  return row ? { ...row, publishedAt: row.publishedAt.toISOString() } : null;
 }
 
 /** Every label in use, with how many pages carry it — the library's index. */

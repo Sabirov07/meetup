@@ -24,6 +24,15 @@ import {
 } from "@/shared/domain/priority";
 import { MAX_SUBTASKS_PER_TASK, SUBTASK_TITLE_MAX } from "@/shared/domain/subtasks";
 import type { TaskView } from "@/shared/domain/types";
+import { STAGE_NAME, STEP_ACTORS, stageOf } from "@/shared/domain/process";
+import {
+  processFields,
+  subtaskSelect,
+  taskSpaceSelect,
+  toProcessView,
+  toSpaceRef,
+  toSubtaskRef,
+} from "@/backend/process/shape";
 
 export const dictionary = getDictionary("en");
 export const t = (key: Parameters<typeof translate>[2], vars?: Parameters<typeof translate>[3]) =>
@@ -63,17 +72,15 @@ export const taskSelect = {
   createdAt: true,
   updatedAt: true,
   completedAt: true,
-  space: { select: { id: true, name: true, colorToken: true } },
+  space: { select: taskSpaceSelect },
   owner: { select: memberSelect },
   assignees: { select: { member: { select: memberSelect } }, orderBy: { createdAt: "asc" } },
   creator: { select: memberSelect },
   sourceMeeting: { select: { id: true, title: true } },
   dependencies: { select: { dependsOnTask: { select: { id: true, title: true, status: true } } } },
   dependents: { select: { task: { select: { id: true, title: true, status: true } } } },
-  subtasks: {
-    select: { id: true, title: true, done: true, position: true, assignee: { select: memberSelect } },
-    orderBy: { position: "asc" },
-  },
+  subtasks: { select: subtaskSelect, orderBy: { position: "asc" } },
+  ...processFields,
   _count: { select: { comments: true } },
 } as const;
 
@@ -105,13 +112,15 @@ export async function loadTasks(workspaceId: string, where: Record<string, unkno
   });
   return rows.map((row) => ({
     ...row,
+    space: toSpaceRef(row.space),
+    process: toProcessView(row, row.space, member),
     owner: row.owner ? member(row.owner) : null,
     assignees: row.assignees.map((a) => member(a.member)).filter((m) => m.id !== row.owner?.id),
     creator: row.creator ? member(row.creator) : null,
     dueDate: row.dueDate?.toISOString() ?? null,
     dependencies: row.dependencies.map((d) => d.dependsOnTask),
     dependents: row.dependents.map((d) => d.task),
-    subtasks: row.subtasks.map((s) => ({ ...s, assignee: s.assignee ? member(s.assignee) : null })),
+    subtasks: row.subtasks.map((s) => toSubtaskRef(s, member)),
     commentCount: row._count.comments,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -154,7 +163,13 @@ export async function people(workspaceId: string): Promise<{ id: string; name: s
 
 export async function statusNames(workspaceId: string): Promise<Map<string, string>> {
   const defs = await db.taskStatusDefinition.findMany({ where: { workspaceId }, select: { key: true, label: true } });
-  const names = new Map(defs.map((d) => [d.key, d.label || d.key]));
+  // A process stage has no label of its own unless the team renamed it.
+  const names = new Map(
+    defs.map((d) => {
+      const stage = stageOf(d.key);
+      return [d.key, d.label || (stage && stage !== "DONE" ? STAGE_NAME[stage] : d.key)];
+    }),
+  );
   for (const key of ["TODO", "IN_PROGRESS", "BLOCKED", "COMPLETED"]) if (!names.has(key)) names.set(key, key);
   return names;
 }
@@ -192,6 +207,40 @@ export async function resolveAssignees(workspaceId: string, refs: string[], owne
 
 export const titleArg = z.string().trim().min(3).max(200);
 export const stepsArg = z.array(z.string().trim().min(1).max(SUBTASK_TITLE_MAX)).max(MAX_SUBTASKS_PER_TASK);
+
+/** Who performs a step, as a person would type it: "client", "Supplier". */
+export const actorArg = z
+  .string()
+  .trim()
+  .transform((value) => value.toUpperCase())
+  .pipe(z.enum(STEP_ACTORS))
+  .describe("Who performs the step in the process: client, supplier, admin or system.");
+
+/**
+ * A step as the tools accept it: a bare title, or a title with who performs
+ * it and which box of the task's flow it describes.
+ */
+export const stepArg = z.union([
+  z.string().trim().min(1).max(SUBTASK_TITLE_MAX),
+  z.object({
+    title: z.string().trim().min(1).max(SUBTASK_TITLE_MAX),
+    actor: actorArg.optional(),
+    flowNodeId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(40)
+      .optional()
+      .describe("Id of the box in the task's flowchart this step describes (from get_task or get_flowchart)."),
+  }),
+]);
+export const richStepsArg = z.array(stepArg).max(MAX_SUBTASKS_PER_TASK);
+
+export function normaliseStep(step: z.infer<typeof stepArg>) {
+  return typeof step === "string"
+    ? { title: step, actor: null, flowNodeId: null }
+    : { title: step.title, actor: step.actor ?? null, flowNodeId: step.flowNodeId ?? null };
+}
 
 /** The compact shape Claude reasons over: enough to rank, not the whole document. */
 export function brief(task: TaskView, now: Date, statuses: Map<string, string>) {

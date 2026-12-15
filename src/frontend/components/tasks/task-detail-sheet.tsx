@@ -23,6 +23,7 @@ import {
   type TaskView,
 } from "@/shared/domain/types";
 import { evidenceMeta, priorityMeta } from "@/shared/domain/labels";
+import { processRole } from "@/shared/domain/process";
 import {
   factorLabel,
   smartScore,
@@ -50,6 +51,7 @@ import { Discussion } from "./discussion";
 import { TaskDoc } from "./task-doc";
 import { TaskFormDialog } from "./task-form-dialog";
 import { TaskSubtasks } from "./task-subtasks";
+import { ProcessBlocks, ProcessStagePill } from "./process-blocks";
 import { taskLink, useTasks } from "./task-store";
 import { useStatusMeta } from "./status-meta";
 import { Menu, MenuContent, MenuTrigger } from "@/frontend/components/ui/menu";
@@ -99,6 +101,9 @@ export function TaskDetailSheet() {
       {task && (
         <SheetContent
           aria-describedby={undefined}
+          // A process carries a flow and strips of screenshots, which the
+          // usual narrow drawer would reduce to a column of thumbnails.
+          className={task.process ? "max-w-[58rem]" : undefined}
           onEscapeKeyDown={(event) => {
             if (escapeOwners.current.size > 0) event.preventDefault();
           }}
@@ -121,8 +126,32 @@ function TaskDetail({
   /** Tells the drawer that a control inside it has a claim on Escape. */
   claimEscape: (owner: string, claimed: boolean) => void;
 }) {
-  const { members, spaces, statuses, now, move, remove, upsertTask, setOpenTaskId, tasks } =
-    useTasks();
+  const {
+    members,
+    spaces,
+    statuses,
+    now,
+    move,
+    remove,
+    upsertTask,
+    setOpenTaskId,
+    tasks,
+    currentMemberId,
+  } = useTasks();
+  const process = task.process;
+  const mayEditProcess = process
+    ? processRole(
+        {
+          ownerId: task.owner?.id ?? null,
+          creatorId: task.creator?.id ?? null,
+          pmReviewerId: process.pmReviewer?.id ?? null,
+          ceoId: process.ceo?.id ?? null,
+        },
+        currentMemberId,
+      ).canEdit
+    : false;
+  /** The block someone asked to comment on, handed to the discussion below. */
+  const [commentAbout, setCommentAbout] = useState<{ text: string; nonce: number } | null>(null);
   const { meta: statusOf, all: allStatuses } = useStatusMeta();
   const { t, f } = useI18n();
   const tx = useTx();
@@ -143,6 +172,10 @@ function TaskDetail({
     (claims: boolean) => claimEscape("subtasks", claims),
     [claimEscape],
   );
+  const processClaimsEscape = useCallback(
+    (claims: boolean) => claimEscape("process", claims),
+    [claimEscape],
+  );
 
   async function save(change: Parameters<typeof updateTask>[0]) {
     const result = await updateTask(change);
@@ -160,22 +193,25 @@ function TaskDetail({
     <>
       {/* Header */}
       <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 py-3">
-        <button
-          onClick={() =>
-            move(task.id, { status: task.status === "COMPLETED" ? "TODO" : "COMPLETED" })
-          }
-          aria-label={
-            task.status === "COMPLETED" ? t("tasks.row.markTodo") : t("tasks.row.markComplete")
-          }
-          className={cn(
-            "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
-            task.status === "COMPLETED"
-              ? "border-success bg-success text-canvas"
-              : "border-line-strong text-transparent hover:border-accent hover:text-accent",
-          )}
-        >
-          <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
-        </button>
+        {/* A process is finished by its last approval, not by a tick. */}
+        {!process && (
+          <button
+            onClick={() =>
+              move(task.id, { status: task.status === "COMPLETED" ? "TODO" : "COMPLETED" })
+            }
+            aria-label={
+              task.status === "COMPLETED" ? t("tasks.row.markTodo") : t("tasks.row.markComplete")
+            }
+            className={cn(
+              "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+              task.status === "COMPLETED"
+                ? "border-success bg-success text-canvas"
+                : "border-line-strong text-transparent hover:border-accent hover:text-accent",
+            )}
+          >
+            <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+          </button>
+        )}
 
         <div className="min-w-0 flex-1">
           {editingTitle ? (
@@ -208,7 +244,10 @@ function TaskDetail({
               <h2
                 className={cn(
                   "text-sm font-semibold leading-5 tracking-[-0.01em]",
-                  task.status === "COMPLETED" ? "text-text-muted line-through" : "text-text",
+                  // A finished process is a reference, not a crossed-off chore.
+                  task.status === "COMPLETED" && !process
+                    ? "text-text-muted line-through"
+                    : "text-text",
                 )}
               >
                 {task.title}
@@ -241,6 +280,7 @@ function TaskDetail({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {process && <ProcessStagePill task={task} />}
           <CopyLinkButton task={task} />
           <Tooltip content={t("detail.editAllFields")}>
             <Button
@@ -276,29 +316,78 @@ function TaskDetail({
       {/* Body */}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {/* Properties */}
-        <div className="space-y-2.5 px-4 py-3.5">
-          <Property label={t("detail.property.status")}>
-            <Select
-              value={task.status}
-              onValueChange={(value) => move(task.id, { status: value as TaskView["status"] })}
-            >
-              <SelectTrigger size="sm" className="w-full">
-                <span className="flex items-center gap-1.5">
-                  <Dot tone={statusOf(task.status).tone} />
-                  {statusOf(task.status).label}
-                </span>
-              </SelectTrigger>
-              <SelectContent>
-                {allStatuses.map((status) => (
-                  <SelectItem key={status.key} value={status.key}>
-                    {status.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Property>
+        <div
+          className={cn(
+            "px-4 py-3.5",
+            // The wide drawer has room for the properties side by side.
+            process ? "grid gap-x-8 gap-y-2.5 sm:grid-cols-2" : "space-y-2.5",
+          )}
+        >
+          {process ? (
+            <>
+              {/* In place of a status: the two people who hold its gates. */}
+              <Property label={t("process.pmReviewer")}>
+                <Select
+                  value={process.pmReviewer?.id ?? "UNASSIGNED"}
+                  disabled={!mayEditProcess}
+                  onValueChange={(value) =>
+                    void save({
+                      id: task.id,
+                      pmReviewerMemberId: value === "UNASSIGNED" ? null : value,
+                    })
+                  }
+                >
+                  <SelectTrigger size="sm" className="w-full">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Avatar member={process.pmReviewer} size="xs" />
+                      <span className="truncate">
+                        {process.pmReviewer?.name ?? t("process.reviewer.unset")}
+                      </span>
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {members.map((member) => (
+                      <SelectItem key={member.id} value={member.id}>
+                        {member.name}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="UNASSIGNED">{t("process.reviewer.sectionDefault")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Property>
+              <Property label={t("process.ceo")}>
+                <Tooltip content={t("process.ceo.hint")}>
+                  <span className="flex h-7 min-w-0 items-center gap-1.5 rounded-md border border-dashed border-line px-2 text-xs text-text-secondary">
+                    <Avatar member={process.ceo} size="xs" />
+                    <span className="truncate">{process.ceo?.name ?? t("process.reviewer.unset")}</span>
+                  </span>
+                </Tooltip>
+              </Property>
+            </>
+          ) : (
+            <Property label={t("detail.property.status")}>
+              <Select
+                value={task.status}
+                onValueChange={(value) => move(task.id, { status: value as TaskView["status"] })}
+              >
+                <SelectTrigger size="sm" className="w-full">
+                  <span className="flex items-center gap-1.5">
+                    <Dot tone={statusOf(task.status).tone} />
+                    {statusOf(task.status).label}
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  {allStatuses.map((status) => (
+                    <SelectItem key={status.key} value={status.key}>
+                      {status.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Property>
+          )}
 
-          <Property label={t("detail.property.assignee")}>
+          <Property label={t(process ? "process.author" : "detail.property.assignee")}>
             <Select
               value={task.owner?.id ?? "UNASSIGNED"}
               onValueChange={(value) =>
@@ -490,13 +579,33 @@ function TaskDetail({
 
         <Separator />
 
-        {/* The task's document: rich text, checklists and screenshots. */}
-        <TaskDoc task={task} onCapturesEscapeChange={docClaimsEscape} />
+        {process ? (
+          <>
+            {/* A process leads with what is reviewed — goal, flow, steps with
+                their screenshots, and the review itself. Its steps are the
+                task's own checklist, drawn as steps of a flow rather than as
+                things to tick. The free-form document follows, for whatever
+                does not fit a block. */}
+            <ProcessBlocks
+              task={task}
+              process={process}
+              onCapturesEscapeChange={processClaimsEscape}
+              onComment={(text) => setCommentAbout({ text, nonce: Date.now() })}
+            />
+            <Separator />
+            <TaskDoc task={task} onCapturesEscapeChange={docClaimsEscape} />
+          </>
+        ) : (
+          <>
+            {/* The task's document: rich text, checklists and screenshots. */}
+            <TaskDoc task={task} onCapturesEscapeChange={docClaimsEscape} />
 
-        {/* The steps inside it. Under the brief, because that is the order the
-            work is read in: what this is, then what it breaks down into. */}
-        <Separator />
-        <TaskSubtasks task={task} onCapturesEscapeChange={subtasksClaimEscape} />
+            {/* The steps inside it. Under the brief, because that is the order the
+                work is read in: what this is, then what it breaks down into. */}
+            <Separator />
+            <TaskSubtasks task={task} onCapturesEscapeChange={subtasksClaimEscape} />
+          </>
+        )}
 
         {/* Why it ranks where it does */}
         {task.status !== "COMPLETED" && factors.length > 0 && (
@@ -656,7 +765,7 @@ function TaskDetail({
 
         {/* The conversation on this task */}
         <Separator />
-        <Discussion task={task} />
+        <Discussion task={task} about={commentAbout} />
 
         <div className="px-4 pb-5 pt-1 text-2xs text-text-faint">
           {t("detail.lastUpdated", { when: f.dateTime(task.updatedAt, now) })}
