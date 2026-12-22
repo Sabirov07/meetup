@@ -16,7 +16,7 @@ import Anthropic from "@anthropic-ai/sdk";
  * make the same kind of judgement call — who owns what, and how sure we are —
  * so they are deliberately held to the same model.
  */
-export const WORK_MODEL = "claude-opus-5";
+export const WORK_MODEL = "claude-fable-5-2";
 
 export class AiNotConfiguredError extends Error {
   constructor() {
