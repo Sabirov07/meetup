@@ -18,7 +18,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Check, ChevronLeft, ChevronRight, ImagePlus, Loader2, Pencil, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   deleteStepScreenshot,
@@ -352,11 +352,35 @@ export function StepScreenshotViewer({
    * appear only once someone asks to edit, so a tap never lands in a field.
    */
   const [editing, setEditing] = useState(false);
+  /**
+   * On a phone the screenshot is a card: it follows the finger, tilts as it
+   * goes, and past a third of the way it flies off to show the one beneath.
+   * `x` is how far it has been dragged; `settling` is on while it animates to
+   * rest or off the screen, and off while it is tracking the finger.
+   */
+  const [card, setCard] = useState({ x: 0, settling: false });
   const swipeFrom = useRef<number | null>(null);
   const onClose = () => {
     setEditing(false);
+    setCard({ x: 0, settling: false });
     onView(null);
   };
+  // A timer rather than `transitionend`, which never arrives when the browser
+  // skips the animation — reduced motion, or a tab in the background.
+  useEffect(() => {
+    if (!card.settling) return;
+    const timer = setTimeout(() => {
+      const next = card.x === 0 ? null : all[position + (card.x < 0 ? 1 : -1)];
+      setCard({ x: 0, settling: false });
+      if (next) onView(next.screenshot.id);
+    }, 200);
+    return () => clearTimeout(timer);
+    // Only the card coming to rest starts this; the list it reads is current.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card]);
+
+  /** The screenshot the card would uncover if it left in the way it is heading. */
+  const beneath = card.x === 0 ? null : (all[position + (card.x < 0 ? 1 : -1)]?.screenshot ?? null);
   const onStep = (by: -1 | 1) => {
     const next = all[position + by];
     if (next) onView(next.screenshot.id);
@@ -389,25 +413,59 @@ export function StepScreenshotViewer({
           </DialogTitle>
 
           <div
-            className="relative flex min-h-0 flex-1 items-center justify-center bg-canvas"
-            // A sideways swipe pages on a phone, as the arrow keys do on a desktop.
+            // Sideways movement is the card's; the browser keeps vertical scroll.
+            className="relative flex min-h-0 flex-1 touch-pan-y items-center justify-center overflow-hidden bg-canvas"
             onTouchStart={(event) => {
-              swipeFrom.current = event.touches.length === 1 ? event.touches[0]!.clientX : null;
+              if (event.touches.length !== 1 || card.settling) return;
+              swipeFrom.current = event.touches[0]!.clientX;
+            }}
+            onTouchMove={(event) => {
+              if (swipeFrom.current === null) return;
+              const travelled = event.touches[0]!.clientX - swipeFrom.current;
+              const onward = all[position + (travelled < 0 ? 1 : -1)];
+              // With nothing that way the card resists, so the edge is felt.
+              setCard({ x: onward ? travelled : travelled / 4, settling: false });
             }}
             onTouchEnd={(event) => {
-              const from = swipeFrom.current;
+              if (swipeFrom.current === null) return;
               swipeFrom.current = null;
-              if (from === null) return;
-              const travelled = event.changedTouches[0]!.clientX - from;
-              if (Math.abs(travelled) > 48) onStep(travelled < 0 ? 1 : -1);
+              // A tap moved nothing, so there is nothing to settle.
+              if (card.x === 0) return;
+              const width = event.currentTarget.clientWidth;
+              const by = card.x < 0 ? 1 : -1;
+              if (Math.abs(card.x) > width / 3 && all[position + by]) {
+                setCard({ x: -by * width * 1.5, settling: true });
+              } else {
+                setCard({ x: 0, settling: true });
+              }
+            }}
+            onTouchCancel={() => {
+              swipeFrom.current = null;
+              setCard((now) => ({ x: 0, settling: now.x !== 0 }));
             }}
           >
+            {beneath && (
+              // eslint-disable-next-line @next/next/no-img-element -- see Thumbnail.
+              <img
+                src={beneath.url}
+                alt=""
+                draggable={false}
+                className="absolute inset-0 h-full w-full object-contain"
+              />
+            )}
             {/* eslint-disable-next-line @next/next/no-img-element -- see Thumbnail. */}
             <img
+              // Keyed, so the next screenshot arrives at rest instead of
+              // sliding back in from where the last one left.
+              key={shot.id}
               src={shot.url}
               alt={shot.caption ?? ""}
               draggable={false}
-              className="max-h-[calc(96dvh-3.5rem)] w-full object-contain sm:max-h-[calc(92vh-3.5rem)]"
+              style={{
+                transform: `translateX(${card.x}px) rotate(${card.x / 24}deg)`,
+                transition: card.settling ? "transform 200ms ease-out" : "none",
+              }}
+              className="relative max-h-[calc(96dvh-3.5rem)] w-full bg-canvas object-contain sm:max-h-[calc(92vh-3.5rem)]"
             />
             {total > 1 && (
               <>
