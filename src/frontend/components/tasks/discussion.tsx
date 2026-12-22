@@ -81,6 +81,10 @@ export function Discussion({
   const { members, currentMemberId, upsertTask } = useTasks();
   const { t } = useI18n();
   const sectionRef = useRef<HTMLElement>(null);
+  /** Offered first by `@`: whoever wrote the task and whoever is doing it. */
+  const mentionFirst = [task.creator, task.owner, ...task.assignees]
+    .filter((member) => member !== null && member.id !== currentMemberId)
+    .map((member) => member!.id);
 
   const [comments, setComments] = useState<CommentView[] | null>(null);
   /**
@@ -348,6 +352,7 @@ export function Discussion({
               value={draft}
               onChange={setDraft}
               members={members}
+              priority={mentionFirst}
               disabled={posting}
               placeholder={t("discussion.placeholder")}
               onSubmit={send}

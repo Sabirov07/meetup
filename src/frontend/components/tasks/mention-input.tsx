@@ -25,9 +25,11 @@ import { DraftImages, type CommentImageDraft } from "./comment-images";
  * pixels tall in a drawer, where "above the box" is where the list wants to be
  * anyway.
  *
- * The assistant is always the first candidate when it matches. Someone who
- * types `@a` is far more often reaching for the thing that answers than for
- * Alex, and the ordering is what makes `@ai` a two-keystroke habit.
+ * The people already on the task come first: a message in a task's thread is
+ * most often addressed to whoever wrote it or is doing it. The assistant
+ * follows them, and leads again as soon as what is typed matches it — someone
+ * who types `@a` is far more often reaching for the thing that answers than
+ * for Alex, and that ordering is what makes `@ai` a two-keystroke habit.
  *
  * Given `images`, the box also takes pictures: pasted from the clipboard,
  * dropped onto it, or picked with the button beside `@`. They sit under the
@@ -43,6 +45,7 @@ export function MentionInput({
   value,
   onChange,
   members,
+  priority,
   placeholder,
   disabled,
   onSubmit,
@@ -53,9 +56,15 @@ export function MentionInput({
   value: string;
   onChange: (next: string) => void;
   members: MemberSummary[];
+  /** Member ids to offer first, in this order: the people on the task. */
+  priority?: string[];
   placeholder?: string;
   disabled?: boolean;
-  /** ⌘↵ / Ctrl+↵, and only when the picker is not using the key. */
+  /**
+   * ↵ (or ⌘↵ / Ctrl+↵), and only when the picker is not using the key. ⇧↵
+   * breaks the line. On a touch keyboard ↵ breaks the line too: it has no
+   * Shift to hold, and the button beside the box is a thumb away.
+   */
   onSubmit?: () => void;
   className?: string;
   autoFocus?: boolean;
@@ -83,15 +92,17 @@ export function MentionInput({
     element.setSelectionRange(caret, caret);
   }, [value]);
 
-  const matches = active ? candidatesFor(members, active.query) : [];
+  const matches = active ? candidatesFor(members, active.query, priority) : [];
   const open = active !== null && matches.length > 0;
   const index = Math.min(highlighted, Math.max(0, matches.length - 1));
 
   /** Re-reads the caret after anything that can move it. */
   function syncQuery(element: HTMLTextAreaElement) {
     const next = activeMentionQuery(element.value, element.selectionStart ?? 0);
+    // The highlight starts over only for a different list. Re-reading the
+    // same query — a click, a key that did not type — keeps the row chosen.
+    if (next?.at !== active?.at || next?.query !== active?.query) setHighlighted(0);
     setActive(next);
-    setHighlighted(0);
   }
 
   function insert(candidate: Candidate) {
@@ -141,10 +152,13 @@ export function MentionInput({
       }
     }
 
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault();
-      onSubmit?.();
-    }
+    if (event.key !== "Enter" || !onSubmit) return;
+    // An Enter that confirms an IME composition is not a send.
+    if (event.nativeEvent.isComposing) return;
+    const chord = event.metaKey || event.ctrlKey;
+    if (!chord && (event.shiftKey || event.altKey || touchKeyboard())) return;
+    event.preventDefault();
+    onSubmit();
   }
 
   return (
@@ -186,11 +200,13 @@ export function MentionInput({
               aria-selected={position === index}
               // The textarea must keep the caret, so the press never moves focus.
               onMouseDown={(event) => event.preventDefault()}
-              onMouseEnter={() => setHighlighted(position)}
+              // Movement, not entry: a list that opens or reorders under a
+              // resting pointer must not take the highlight from the keyboard.
+              onMouseMove={() => position !== index && setHighlighted(position)}
               onClick={() => insert(candidate)}
               className={cn(
                 "flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left",
-                position === index ? "bg-hover" : "hover:bg-hover",
+                position === index && "bg-accent-dim",
               )}
             >
               {candidate.kind === "ai" ? (
@@ -231,7 +247,9 @@ export function MentionInput({
         }}
         onClick={(event) => syncQuery(event.currentTarget)}
         onKeyUp={(event) => {
-          // Arrow keys move the caret without changing the value.
+          // Arrow keys move the caret without changing the value. Up and down
+          // belong to the picker while it is open, and moved nothing.
+          if (open && (event.key === "ArrowUp" || event.key === "ArrowDown")) return;
           if (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") {
             syncQuery(event.currentTarget);
           }
@@ -326,15 +344,25 @@ function ComposerChip({
  * A match on the start of a name outranks a match in the middle of it, so
  * `@pet` offers Petrova before Petrov-the-surname-of-someone-else — within that,
  * the roster's own order is kept rather than re-sorted alphabetically, because
- * it is the order these people appear everywhere else in the product.
+ * it is the order these people appear everywhere else in the product. The
+ * people in `priority` are moved to the front of their group.
  */
-function candidatesFor(members: MemberSummary[], query: string): Candidate[] {
+function candidatesFor(
+  members: MemberSummary[],
+  query: string,
+  priority: string[] = [],
+): Candidate[] {
   const needle = query.trim().toLowerCase();
-  const candidates: Candidate[] = [];
+  const ai: Candidate[] =
+    !needle || AI_HANDLE.startsWith(needle) ? [{ kind: "ai", handle: AI_HANDLE }] : [];
 
-  if (!needle || AI_HANDLE.startsWith(needle)) {
-    candidates.push({ kind: "ai", handle: AI_HANDLE });
-  }
+  const rank = (candidate: Candidate) => {
+    const at = candidate.kind === "member" ? priority.indexOf(candidate.member.id) : -1;
+    return at === -1 ? priority.length : at;
+  };
+  const first = (list: Candidate[]) =>
+    list.filter((c) => rank(c) < priority.length).sort((a, b) => rank(a) - rank(b));
+  const rest = (list: Candidate[]) => list.filter((c) => rank(c) === priority.length);
 
   const starts: Candidate[] = [];
   const contains: Candidate[] = [];
@@ -357,5 +385,15 @@ function candidatesFor(members: MemberSummary[], query: string): Candidate[] {
     }
   }
 
-  return [...candidates, ...starts, ...contains].slice(0, 6);
+  // With nothing typed the task's people lead; once a query matches the
+  // assistant, it does.
+  const ordered = needle
+    ? [...ai, ...first(starts), ...rest(starts), ...first(contains), ...rest(contains)]
+    : [...first(starts), ...ai, ...rest(starts)];
+  return ordered.slice(0, 6);
+}
+
+/** A device whose main input is touch, so its keyboard has no Shift+Enter. */
+function touchKeyboard() {
+  return typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 }

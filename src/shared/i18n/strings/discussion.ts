@@ -21,7 +21,7 @@ export const discussion = {
     "Напишите сообщение. @ — позвать коллегу, @ai — спросить ассистента…",
   ],
   "discussion.send": ["Send", "Отправить"],
-  "discussion.shortcut": ["⌘↵ to send", "⌘↵ — отправить"],
+  "discussion.shortcut": ["↵ to send, ⇧↵ for a new line", "↵ — отправить, ⇧↵ — новая строка"],
   "discussion.mention": ["Mention someone", "Позвать коллегу"],
   "discussion.askAi": ["Ask the assistant", "Спросить ассистента"],
   "discussion.image.attach": [
@@ -53,7 +53,7 @@ export const discussion = {
 
   "discussion.edit": ["Edit", "Редактировать"],
   "discussion.edited": ["edited", "изменено"],
-  "discussion.editHint": ["⌘↵ to save, Esc to cancel", "⌘↵ — сохранить, Esc — отменить"],
+  "discussion.editHint": ["↵ to save, Esc to cancel", "↵ — сохранить, Esc — отменить"],
   "discussion.editFailed": ["Could not save the change", "Не удалось сохранить изменение"],
   "discussion.messageMenu": ["Message actions", "Действия с сообщением"],
   "discussion.delete.title": ["Delete this message?", "Удалить это сообщение?"],
