@@ -17,7 +17,7 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Trash2 } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ImagePlus, Loader2, Pencil, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -72,6 +72,7 @@ export function StepScreenshots({
   canEdit,
   defaultKind,
   apply,
+  onOpen,
 }: {
   step: SubtaskRef;
   number: number;
@@ -79,13 +80,14 @@ export function StepScreenshots({
   /** What a new upload is taken to be, until someone says otherwise. */
   defaultKind: ScreenshotKind;
   apply: Apply;
+  /** Opens one at full size, in the viewer the steps share. */
+  onOpen: (shotId: string) => void;
 }) {
   const { upsertTask } = useTasks();
   const t = useT();
   const picker = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(0);
   const [dropping, setDropping] = useState(false);
-  const [viewing, setViewing] = useState<string | null>(null);
   /** A hand-arranged order, held until the server has it. */
   const [arranged, setArranged] = useState<string[] | null>(null);
 
@@ -93,7 +95,6 @@ export function StepScreenshots({
     ? [...step.screenshots].sort((a, b) => arranged.indexOf(a.id) - arranged.indexOf(b.id))
     : step.screenshots;
   const full = shots.length + uploading >= MAX_SCREENSHOTS_PER_STEP;
-  const viewed = viewing ? (shots.find((shot) => shot.id === viewing) ?? null) : null;
 
   const sensors = useSensors(
     // Travel before a drag starts, so a click still opens the screenshot.
@@ -212,7 +213,7 @@ export function StepScreenshots({
                 shot={shot}
                 label={t("process.shots.open", { step: number, index: index + 1 })}
                 sortable={canEdit}
-                onOpen={() => setViewing(shot.id)}
+                onOpen={() => onOpen(shot.id)}
               />
             ))}
           </SortableContext>
@@ -254,20 +255,6 @@ export function StepScreenshots({
           }}
         />
       )}
-
-      <ScreenshotDialog
-        shot={viewed}
-        position={viewed ? shots.indexOf(viewed) : -1}
-        total={shots.length}
-        canEdit={canEdit}
-        onStep={(by) => {
-          const index = viewed ? shots.indexOf(viewed) + by : -1;
-          const next = shots[index];
-          if (next) setViewing(next.id);
-        }}
-        onClose={() => setViewing(null)}
-        apply={apply}
-      />
     </div>
   );
 }
@@ -332,32 +319,63 @@ function Thumbnail({
   );
 }
 
-/** One screenshot at full size, with what it shows and what kind it is. */
-function ScreenshotDialog({
-  shot,
-  position,
-  total,
+/**
+ * One screenshot at full size, with what it shows and what kind it is.
+ *
+ * Shared by every step of the process, so the arrows walk the whole process —
+ * the last screen of one step leads into the first of the next — rather than
+ * stopping at the edge of a step that holds a single screen.
+ */
+export function StepScreenshotViewer({
+  steps,
+  viewing,
   canEdit,
-  onStep,
-  onClose,
+  onView,
   apply,
 }: {
-  shot: StepScreenshotRef | null;
-  position: number;
-  total: number;
+  steps: SubtaskRef[];
+  /** The id of the screenshot being looked at, if one is. */
+  viewing: string | null;
   canEdit: boolean;
-  onStep: (by: -1 | 1) => void;
-  onClose: () => void;
+  onView: (shotId: string | null) => void;
   apply: Apply;
 }) {
   const t = useT();
+  const all = steps.flatMap((step, index) =>
+    step.screenshots.map((screenshot) => ({ screenshot, step: index + 1 })),
+  );
+  const position = viewing ? all.findIndex((entry) => entry.screenshot.id === viewing) : -1;
+  const shot = all[position]?.screenshot ?? null;
+  const total = all.length;
+  /**
+   * Opening a screenshot is for looking at it. Its caption, kind and removal
+   * appear only once someone asks to edit, so a tap never lands in a field.
+   */
+  const [editing, setEditing] = useState(false);
+  const swipeFrom = useRef<number | null>(null);
+  const onClose = () => {
+    setEditing(false);
+    onView(null);
+  };
+  const onStep = (by: -1 | 1) => {
+    const next = all[position + by];
+    if (next) onView(next.screenshot.id);
+  };
 
   return (
     <Dialog open={shot !== null} onOpenChange={(open) => !open && onClose()}>
       {shot && (
         <DialogContent
           aria-describedby={undefined}
-          className="max-h-[92vh] max-w-[min(72rem,calc(100%-3rem))] bg-canvas p-0"
+          // Nearly the whole screen on a phone, where every pixel of a
+          // screenshot counts; a wide panel with air around it on a desktop.
+          className="max-h-[96dvh] w-[calc(100%-1rem)] max-w-[min(80rem,calc(100%-1rem))] bg-canvas p-0 sm:max-h-[92vh] sm:max-w-[min(80rem,calc(100%-3rem))]"
+          // Focus stays on the dialog itself, so the arrow keys page from the
+          // moment it opens.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus();
+          }}
           onKeyDown={(event) => {
             // Arrow keys page through the step's screens, unless they are
             // moving a caret in the caption.
@@ -370,12 +388,26 @@ function ScreenshotDialog({
             {shot.caption || t("process.shots.untitled", { index: position + 1 })}
           </DialogTitle>
 
-          <div className="relative flex min-h-0 flex-1 items-center justify-center bg-canvas">
+          <div
+            className="relative flex min-h-0 flex-1 items-center justify-center bg-canvas"
+            // A sideways swipe pages on a phone, as the arrow keys do on a desktop.
+            onTouchStart={(event) => {
+              swipeFrom.current = event.touches.length === 1 ? event.touches[0]!.clientX : null;
+            }}
+            onTouchEnd={(event) => {
+              const from = swipeFrom.current;
+              swipeFrom.current = null;
+              if (from === null) return;
+              const travelled = event.changedTouches[0]!.clientX - from;
+              if (Math.abs(travelled) > 48) onStep(travelled < 0 ? 1 : -1);
+            }}
+          >
             {/* eslint-disable-next-line @next/next/no-img-element -- see Thumbnail. */}
             <img
               src={shot.url}
               alt={shot.caption ?? ""}
-              className="max-h-[72vh] w-full object-contain"
+              draggable={false}
+              className="max-h-[calc(96dvh-3.5rem)] w-full object-contain sm:max-h-[calc(92vh-3.5rem)]"
             />
             {total > 1 && (
               <>
@@ -387,20 +419,22 @@ function ScreenshotDialog({
 
           <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
             <span className="shrink-0 text-2xs tabular-nums text-text-faint">
-              {t("process.shots.count", { index: position + 1, total })}
+              {t("process.shots.countInStep", {
+                step: all[position]?.step ?? 0,
+                index: position + 1,
+                total,
+              })}
             </span>
 
-            {canEdit ? (
+            {canEdit && editing ? (
               // Keyed by the screenshot, so paging to the next one starts from
               // its caption rather than carrying this one's across.
               <CaptionField key={shot.id} shot={shot} apply={apply} />
             ) : (
-              <span className="min-w-0 flex-1 truncate text-xs text-text-secondary">
-                {shot.caption ?? ""}
-              </span>
+              <span className="min-w-0 flex-1 text-xs text-text-secondary">{shot.caption ?? ""}</span>
             )}
 
-            {canEdit ? (
+            {canEdit && editing ? (
               <div
                 role="group"
                 aria-label={t("process.shots.kind")}
@@ -432,7 +466,7 @@ function ScreenshotDialog({
               </span>
             )}
 
-            {canEdit && (
+            {canEdit && editing && (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -446,6 +480,18 @@ function ScreenshotDialog({
                 }}
               >
                 <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
+
+            {canEdit && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t(editing ? "common.done" : "process.shots.edit")}
+                // Leaving the field first saves what was typed in it.
+                onClick={() => setEditing((on) => !on)}
+              >
+                {editing ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
               </Button>
             )}
           </div>
@@ -472,6 +518,7 @@ function CaptionField({ shot, apply }: { shot: StepScreenshotRef; apply: Apply }
       placeholder={t("process.shots.captionPlaceholder")}
       aria-label={t("process.shots.caption")}
       onChange={(event) => setDraft(event.target.value)}
+      autoFocus
       onBlur={save}
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();

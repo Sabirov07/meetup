@@ -79,7 +79,7 @@ import {
   MenuTrigger,
 } from "@/frontend/components/ui/menu";
 import { FlowViewer, type FlowStepMark } from "@/frontend/components/flowcharts/flow-viewer";
-import { StepScreenshots } from "./process-screenshots";
+import { StepScreenshots, StepScreenshotViewer } from "./process-screenshots";
 import { useTasks } from "./task-store";
 
 /**
@@ -600,6 +600,8 @@ function StepsBlock({
   const t = useT();
   const [line, setLine] = useState("");
   const [adding, setAdding] = useState(false);
+  /** The screenshot open at full size; one viewer serves every step. */
+  const [viewing, setViewing] = useState<string | null>(null);
 
   const boxes = useMemo(
     () => (process.flow ? linkableNodes(process.flow.document) : []),
@@ -651,6 +653,7 @@ function StepsBlock({
               register={registerStep}
               onShift={(by) => shift(step, by)}
               apply={apply}
+              onViewShot={setViewing}
               onComment={() =>
                 onComment(t("process.steps.commentRef", { number: index + 1, title: step.title }))
               }
@@ -658,6 +661,14 @@ function StepsBlock({
           ))}
         </ol>
       )}
+
+      <StepScreenshotViewer
+        steps={task.subtasks}
+        viewing={viewing}
+        canEdit={canEdit}
+        onView={setViewing}
+        apply={apply}
+      />
 
       {canEdit && (
         <div className="mt-2 flex items-center gap-1.5">
@@ -703,6 +714,7 @@ function StepCard({
   register,
   onShift,
   apply,
+  onViewShot,
   onComment,
 }: {
   step: SubtaskRef;
@@ -719,6 +731,7 @@ function StepCard({
   register: (stepId: string, element: HTMLElement | null) => void;
   onShift: (by: -1 | 1) => void;
   apply: Apply;
+  onViewShot: (shotId: string) => void;
   onComment: () => void;
 }) {
   const t = useT();
@@ -955,6 +968,7 @@ function StepCard({
         // come; after that it is, by default, the screen itself.
         defaultKind={flowAgreed ? "REAL" : "MOCK"}
         apply={apply}
+        onOpen={onViewShot}
       />
     </li>
   );
