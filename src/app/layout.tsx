@@ -21,6 +21,9 @@ export async function generateMetadata(): Promise<Metadata> {
       template: "%s · Meetup",
     },
     description: t("app.description"),
+    // Added to a phone's home screen, it opens without browser chrome and
+    // draws under the status bar; the shell pads for the safe areas itself.
+    appleWebApp: { capable: true, title: "Meetup", statusBarStyle: "black-translucent" },
   };
 }
 
@@ -35,6 +38,15 @@ export async function generateViewport(): Promise<Viewport> {
     themeColor: themeColor[await resolveTheme()],
     width: "device-width",
     initialScale: 1,
+    // Stops iOS zooming into a focused field. iOS still lets a person pinch
+    // to zoom regardless of this, so nothing is taken away from them there.
+    maximumScale: 1,
+    // Lay out edge to edge; `env(safe-area-inset-*)` keeps content clear of
+    // the notch and the home indicator.
+    viewportFit: "cover",
+    // The on-screen keyboard shrinks the layout instead of covering the
+    // field being typed in.
+    interactiveWidget: "resizes-content",
   };
 }
 
@@ -65,12 +77,13 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         </ThemeProvider>
         <Toaster
           position="bottom-right"
+          mobileOffset={{ bottom: "calc(env(safe-area-inset-bottom) + 12px)" }}
           gap={8}
           toastOptions={{
             unstyled: true,
             classNames: {
               toast:
-                "flex w-[20rem] items-start gap-2.5 rounded-lg border border-line-strong bg-overlay p-3 text-[13px] text-text shadow-popover",
+                "flex w-[20rem] max-sm:w-full items-start gap-2.5 rounded-lg border border-line-strong bg-overlay p-3 text-[13px] text-text shadow-popover",
               title: "font-medium leading-5",
               description: "mt-0.5 text-xs leading-5 text-text-muted",
               actionButton:

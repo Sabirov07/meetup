@@ -125,7 +125,7 @@ export function TaskDetailSheet() {
             "h-[min(92vh,60rem)] max-h-none",
             // On a phone there is no margin worth keeping: a modal inset by
             // a thumb's width on every side is the same page with less room.
-            "max-sm:h-dvh max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0",
+            "max-sm:h-dvh max-sm:max-h-none max-sm:rounded-none max-sm:border-0 max-sm:pt-safe",
             // A process carries a flow and strips of screenshots, so it gets
             // the room for four boxes side by side.
             task.process ? "max-w-[78rem]" : "max-w-[62rem]",

@@ -122,7 +122,7 @@ export function Header({
         : "Meetup";
 
   return (
-    <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-canvas/85 px-3 backdrop-blur-sm sm:px-4">
+    <header className="sticky top-0 z-30 flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-2 border-b border-line bg-canvas/85 px-3 pt-safe backdrop-blur-sm sm:px-4">
       <SidebarTrigger onClick={onOpenSidebar} />
 
       {/* Title / breadcrumb */}

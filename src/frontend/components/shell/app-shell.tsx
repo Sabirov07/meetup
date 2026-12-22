@@ -184,7 +184,7 @@ export function AppShell({
           <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-scrim data-[state=open]:animate-fade-in lg:hidden" />
           <DialogPrimitive.Content
             aria-describedby={undefined}
-            className="fixed inset-y-0 left-0 z-50 w-[15rem] border-r border-line-strong shadow-modal focus:outline-none data-[state=open]:animate-slide-in-right lg:hidden"
+            className="fixed inset-y-0 left-0 z-50 w-[min(18rem,85vw)] border-r border-line-strong bg-sidebar pb-safe pt-safe shadow-modal focus:outline-none data-[state=open]:animate-slide-in-left lg:hidden"
           >
             <DialogTitle className="sr-only">{t("sidebar.openNavigation")}</DialogTitle>
             <Sidebar

@@ -186,7 +186,7 @@ export function ActivityView({
         ) : (
           grouped.map(([day, dayEvents]) => (
             <div key={day}>
-              <p className="sticky top-12 z-10 border-b border-line bg-canvas/85 px-3.5 py-1.5 text-2xs font-medium text-text-muted backdrop-blur-sm">
+              <p className="sticky top-[calc(3rem+env(safe-area-inset-top))] z-10 border-b border-line bg-canvas/85 px-3.5 py-1.5 text-2xs font-medium text-text-muted backdrop-blur-sm">
                 {f.dayHeading(day, now)}
               </p>
               {dayEvents.map((event) => {

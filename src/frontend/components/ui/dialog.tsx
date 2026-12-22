@@ -48,10 +48,13 @@ export function DialogContent({
       <Overlay quiet={quiet} />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 z-50 flex max-h-[min(90vh,46rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-line-strong bg-surface shadow-modal focus:outline-none",
+          "fixed left-1/2 top-1/2 z-50 flex max-h-[min(90dvh,46rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-line-strong bg-surface shadow-modal focus:outline-none",
+          // On a phone a dialog is a sheet: full width, risen from the bottom
+          // edge where the thumb already is, and clear of the home indicator.
+          "max-sm:bottom-0 max-sm:left-0 max-sm:top-auto max-sm:max-h-[92dvh] max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 max-sm:pb-safe",
           quiet
             ? "data-[state=open]:animate-fade-in"
-            : "data-[state=open]:animate-scale-in",
+            : "data-[state=open]:animate-scale-in max-sm:data-[state=open]:animate-sheet-up",
           className,
         )}
         {...props}
@@ -60,7 +63,7 @@ export function DialogContent({
         {showClose && (
           <DialogPrimitive.Close
             aria-label={t("common.close")}
-            className="absolute right-3 top-3 rounded-md p-1 text-text-faint transition-colors hover:bg-hover hover:text-text"
+            className="absolute right-3 top-3 rounded-md p-1 text-text-faint transition-colors hover:bg-hover hover:text-text pointer-coarse:right-2 pointer-coarse:top-2 pointer-coarse:p-2"
           >
             <X className="h-3.5 w-3.5" />
           </DialogPrimitive.Close>
