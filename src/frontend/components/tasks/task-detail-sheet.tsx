@@ -52,6 +52,7 @@ import { spaceDot } from "@/frontend/components/spaces/space-color";
 import { Discussion } from "./discussion";
 import { TaskDoc } from "./task-doc";
 import { TaskFormDialog } from "./task-form-dialog";
+import { TaskHistory } from "./task-history";
 import { TaskSubtasks } from "./task-subtasks";
 import { ProcessBlocks } from "./process-blocks";
 import { taskLink, useTasks } from "./task-store";
@@ -896,6 +897,10 @@ function TaskDetail({
               </section>
             </>
           )}
+
+          {/* Who made it, who moved it, and when */}
+          <Separator />
+          <TaskHistory task={task} />
 
           <div className="px-4 pb-5 pt-1 text-2xs text-text-faint">
             {t("detail.lastUpdated", { when: f.dateTime(task.updatedAt, now) })}

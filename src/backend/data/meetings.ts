@@ -277,9 +277,16 @@ export async function countPendingProposals(workspaceId: string): Promise<number
 // Activity
 // ---------------------------------------------------------------------------
 
-export async function listActivity(workspaceId: string, take = 80): Promise<ActivityView[]> {
+export async function listActivity(
+  workspaceId: string,
+  take = 80,
+  /** Narrows the feed to one task's own history, without its discussion. */
+  taskId?: string,
+): Promise<ActivityView[]> {
   const rows = await db.activityEvent.findMany({
-    where: { workspaceId },
+    where: taskId
+      ? { workspaceId, taskId, type: { not: "TASK_COMMENTED" } }
+      : { workspaceId },
     orderBy: { createdAt: "desc" },
     take,
     select: {

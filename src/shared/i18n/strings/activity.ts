@@ -107,4 +107,38 @@ export const activity = {
   "activity.line.SPACE_CREATED": ["created a section", "создал(а) раздел"],
   "activity.line.SPACE_UPDATED": ["edited a section", "изменил(а) раздел"],
   "activity.line.SPACE_DELETED": ["deleted a section", "удалил(а) раздел"],
+
+  /**
+   * One task's own history, in its detail view. The task is not named — the
+   * reader is looking at it — so these say what changed instead, and the
+   * values travel beside the sentence as `from → to`.
+   */
+  "history.heading": ["History", "История"],
+  "history.empty": ["Nothing recorded yet.", "Пока ничего не записано."],
+  "history.loadFailed": ["History could not be loaded", "Не удалось загрузить историю"],
+  "history.showAll": ["Show all {count}", "Показать все: {count}"],
+  "history.showLess": ["Show fewer", "Свернуть"],
+  "history.times": ["×{count}", "×{count}"],
+  "history.nobody": ["nobody", "никто"],
+  "history.noSection": ["no section", "без раздела"],
+  "history.noDeadline": ["no deadline", "без срока"],
+  "history.added": ["+ {names}", "+ {names}"],
+  "history.removed": ["− {names}", "− {names}"],
+  "history.line.TASK_CREATED": ["created the task", "создал(а) задачу"],
+  "history.line.TASK_UPDATED": ["updated the task", "обновил(а) задачу"],
+  "history.line.TASK_STATUS_CHANGED": ["changed the status", "изменил(а) статус"],
+  "history.line.TASK_OWNER_CHANGED": ["changed the assignee", "изменил(а) исполнителя"],
+  "history.line.TASK_PRIORITY_CHANGED": ["changed the priority", "изменил(а) приоритет"],
+  "history.line.TASK_DUE_DATE_CHANGED": ["changed the deadline", "изменил(а) срок"],
+  "history.line.TASK_COMPLETED": ["completed the task", "завершил(а) задачу"],
+  "history.line.TASK_REOPENED": ["reopened the task", "снова открыл(а) задачу"],
+  "history.line.PROPOSAL_APPROVED": [
+    "approved it from a meeting",
+    "принял(а) задачу из встречи",
+  ],
+  "history.field.assignees": ["changed who else is on it", "изменил(а) участников"],
+  "history.field.space": ["moved it to another section", "изменил(а) раздел"],
+  "history.field.subtasks": ["added subtasks", "добавил(а) подзадачи"],
+  "history.field.subtask": ["edited a subtask", "изменил(а) подзадачу"],
+  "history.field.process": ["changed the process", "изменил(а) процесс"],
 } satisfies Entries;

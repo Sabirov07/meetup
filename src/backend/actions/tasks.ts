@@ -11,6 +11,7 @@ import {
   requireSessionForAction,
 } from "@/backend/auth/guards";
 import { getComment, getTask, listComments, type CommentView } from "@/backend/data/tasks";
+import { listActivity } from "@/backend/data/meetings";
 import { isAiConfigured } from "@/backend/ai/client";
 import { adviseOnTask } from "@/backend/ai/advise";
 import type { ExtractedAdvice } from "@/backend/ai/schema";
@@ -30,6 +31,7 @@ import { hasAdvice, type Advice } from "@/shared/domain/sketch";
 import {
   TASK_CATEGORIES,
   TASK_PRIORITIES,
+  type ActivityView,
   type TaskStatus,
   type TaskView,
 } from "@/shared/domain/types";
@@ -1045,6 +1047,21 @@ export async function fetchComments(taskId: string): Promise<ActionResult<Commen
     const comments = await listComments(taskId, session.workspace.id);
     await markNotificationsRead(session.member.id, session.workspace.id, taskId);
     return ok(comments);
+  });
+}
+
+/**
+ * One task's history, newest first, loaded when the task is opened.
+ *
+ * The same events the activity feed shows, narrowed to this task: who made
+ * it, who moved it and when. The discussion is left out, since it is already
+ * on screen beside it.
+ */
+export async function fetchTaskHistory(taskId: string): Promise<ActionResult<ActivityView[]>> {
+  return guarded(async () => {
+    const session = await requireSessionForAction();
+    await assertTaskInWorkspace(taskId, session.workspace.id);
+    return ok(await listActivity(session.workspace.id, 200, taskId));
   });
 }
 
