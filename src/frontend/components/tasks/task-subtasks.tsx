@@ -17,7 +17,17 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, ChevronDown, ChevronUp, GripVertical, ListChecks, Plus, UserPlus, X } from "lucide-react";
+import {
+  AlignLeft,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  GripVertical,
+  ListChecks,
+  Plus,
+  UserPlus,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -35,7 +45,7 @@ import { cn } from "@/frontend/lib/utils";
 import { Avatar } from "@/frontend/components/ui/avatar";
 import { Badge, Dot } from "@/frontend/components/ui/badge";
 import { Button } from "@/frontend/components/ui/button";
-import { Progress } from "@/frontend/components/ui/feedback";
+import { Progress, Tooltip } from "@/frontend/components/ui/feedback";
 import { Input, Textarea } from "@/frontend/components/ui/field";
 import {
   Menu,
@@ -45,6 +55,7 @@ import {
   MenuRadioItem,
   MenuTrigger,
 } from "@/frontend/components/ui/menu";
+import { SubtaskDialog } from "./subtask-dialog";
 import { useTasks } from "./task-store";
 
 const UNASSIGNED = "__unassigned__";
@@ -71,6 +82,9 @@ const GRID = "grid grid-cols-[minmax(0,1fr)_3.5rem_5rem_1.25rem] items-center ga
  * a sequence — first this, then that — in a way a board of independent tasks
  * is not. That is also why reordering needs no "manual order" mode the way
  * the board does: there is no automatic order here to override.
+ *
+ * Clicking a step's name opens the step: a window with its own document, for
+ * the step that needs more explaining than a line can hold.
  */
 
 type Mode = "ONE" | "RAW";
@@ -109,6 +123,8 @@ export function TaskSubtasks({
   const [removed, setRemoved] = useState<string[]>([]);
   /** A hand-arranged order, held until the server has it. */
   const [arranged, setArranged] = useState<string[] | null>(null);
+  /** The step opened in its own window, if any. */
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const lineRef = useRef<HTMLInputElement>(null);
   const bulkRef = useRef<HTMLTextAreaElement>(null);
@@ -135,9 +151,12 @@ export function TaskSubtasks({
   const closedRows = ordered.filter((subtask) => subtask.done);
   // Nothing open: the finished list is the list, so it stays in view.
   const listed = showClosed || openRows.length === 0 ? ordered : openRows;
+  // Looked up from the live list, so the window follows a tick or a rename
+  // made in it, and closes by itself if the step is removed.
+  const opened = openId ? (ordered.find((subtask) => subtask.id === openId) ?? null) : null;
 
   const sensors = useSensors(
-    // Travel before a drag starts, so clicking a title to rename it — or the
+    // Travel before a drag starts, so clicking a title to open it — or the
     // tick — still reads as a click.
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -319,7 +338,7 @@ export function TaskSubtasks({
                   members={members}
                   onToggle={(done) => toggle(subtask, done)}
                   onAssign={(memberId) => assign(subtask, memberId)}
-                  onRename={(title) => void rename(subtask, title)}
+                  onOpen={() => setOpenId(subtask.id)}
                   onRemove={() => remove(subtask)}
                 />
               ))}
@@ -506,6 +525,18 @@ export function TaskSubtasks({
             : t("detail.subtasks.showClosed", { count: closedRows.length })}
         </button>
       )}
+
+      <SubtaskDialog
+        task={task}
+        subtask={opened}
+        members={members}
+        onOpenChange={(open) => {
+          if (!open) setOpenId(null);
+        }}
+        onToggle={(done) => opened && toggle(opened, done)}
+        onAssign={(memberId) => opened && assign(opened, memberId)}
+        onRename={(title) => opened && void rename(opened, title)}
+      />
     </section>
   );
 }
@@ -515,29 +546,21 @@ function SubtaskRow({
   members,
   onToggle,
   onAssign,
-  onRename,
+  onOpen,
   onRemove,
 }: {
   subtask: SubtaskRef & { done: boolean };
   members: MemberSummary[];
   onToggle: (done: boolean) => void;
   onAssign: (memberId: string | null) => void;
-  onRename: (title: string) => void;
+  /** Opens the step's own window: its name, its people and its document. */
+  onOpen: () => void;
   onRemove: () => void;
 }) {
   const t = useT();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(subtask.title);
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: subtask.id });
-
-  function commit() {
-    setEditing(false);
-    const next = draft.trim();
-    if (next && next !== subtask.title) onRename(next);
-    else setDraft(subtask.title);
-  }
 
   return (
     <li
@@ -551,7 +574,7 @@ function SubtaskRow({
     >
       <div className="flex min-w-0 items-center gap-1.5">
       {/* A handle rather than the whole row: the row's other half is a title
-          you click to rename and a tick you click to finish. */}
+          you click to open and a tick you click to finish. */}
       <button
         {...attributes}
         {...listeners}
@@ -578,39 +601,25 @@ function SubtaskRow({
         <Check className="h-2 w-2" strokeWidth={3.5} />
       </button>
 
-      {editing ? (
-        <Input
-          autoFocus
-          value={draft}
-          aria-label={t("detail.subtasks.rename", { title: subtask.title })}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-            if (event.key === "Escape") {
-              event.preventDefault();
-              setDraft(subtask.title);
-              setEditing(false);
-            }
-          }}
-          className="h-6 flex-1 text-[13px]"
-        />
-      ) : (
-        <button
-          onClick={() => {
-            setDraft(subtask.title);
-            setEditing(true);
-          }}
-          className="min-w-0 flex-1 truncate text-left text-[13px] leading-5"
+      <button
+        onClick={onOpen}
+        aria-label={t("detail.subtasks.openStep", { title: subtask.title })}
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[13px] leading-5"
+      >
+        <span
+          className={cn(
+            "truncate hover:underline",
+            subtask.done ? "text-text-faint line-through" : "text-text-secondary",
+          )}
         >
-          <span className={subtask.done ? "text-text-faint line-through" : "text-text-secondary"}>
-            {subtask.title}
-          </span>
-        </button>
-      )}
+          {subtask.title}
+        </span>
+        {subtask.description && (
+          <Tooltip content={t("detail.subtasks.hasDescription")}>
+            <AlignLeft className="h-3 w-3 shrink-0 text-text-faint" />
+          </Tooltip>
+        )}
+      </button>
       </div>
 
       <Menu>

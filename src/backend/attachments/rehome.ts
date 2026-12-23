@@ -38,10 +38,15 @@ export async function rehomeSharedAttachments(owner: Owner, workspaceId: string)
   const notThisTask = owner.kind === "task" ? { not: owner.id } : undefined;
   const notThisPage = owner.kind === "knowledge" ? { not: owner.id } : undefined;
 
-  const [tasks, comments, pages, versions] = await Promise.all([
+  const [tasks, steps, comments, pages, versions] = await Promise.all([
     db.task.findMany({
       where: { workspaceId, id: notThisTask, OR: anyOf("description") },
       select: { id: true, description: true },
+    }),
+    // A step's own document is part of the task it sits on.
+    db.subtask.findMany({
+      where: { task: { workspaceId }, taskId: notThisTask, OR: anyOf("description") },
+      select: { taskId: true, description: true },
     }),
     db.taskComment.findMany({
       where: { task: { workspaceId }, taskId: notThisTask, OR: anyOf("body") },
@@ -65,7 +70,9 @@ export async function rehomeSharedAttachments(owner: Owner, workspaceId: string)
   const moves = new Map<string, { to: Owner; ids: string[] }>();
   for (const [index, { id }] of owned.entries()) {
     const url = urls[index];
-    const task = tasks.find((row) => mentions(row.description, url));
+    const task =
+      tasks.find((row) => mentions(row.description, url)) ??
+      stepTask(steps.find((row) => mentions(row.description, url)));
     const comment = task ? undefined : comments.find((row) => mentions(row.body, url));
     const page = task || comment ? undefined : pages.find((row) => mentions(row.body, url));
     const version =
@@ -103,6 +110,11 @@ export async function rehomeSharedAttachments(owner: Owner, workspaceId: string)
     ),
   );
   return results.reduce((total, result) => total + result.count, 0);
+}
+
+/** The task a step sits on, in the shape the task rows have. */
+function stepTask(step: { taskId: string } | undefined): { id: string } | undefined {
+  return step ? { id: step.taskId } : undefined;
 }
 
 /**

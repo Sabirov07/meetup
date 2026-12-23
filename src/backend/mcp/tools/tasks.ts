@@ -236,6 +236,7 @@ export function registerTaskTools(server: McpServer) {
           id: s.id,
           number: index + 1,
           title: s.title,
+          description: s.description,
           done: s.done,
           assignee: s.assignee?.name ?? null,
           actor: s.actor?.toLowerCase() ?? null,

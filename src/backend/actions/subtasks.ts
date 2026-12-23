@@ -13,6 +13,7 @@ import { getTask } from "@/backend/data/tasks";
 import { message } from "@/backend/i18n/message";
 import {
   MAX_SUBTASKS_PER_TASK,
+  SUBTASK_DESCRIPTION_MAX,
   SUBTASK_TITLE_MAX,
   parseSubtaskLines,
 } from "@/shared/domain/subtasks";
@@ -152,6 +153,36 @@ export async function renameSubtask(
     await db.subtask.update({
       where: { id: subtask.id },
       data: { title: parsed.data.title },
+    });
+
+    return respond(subtask.taskId, session.workspace.id);
+  });
+}
+
+const describeInput = z.object({
+  id: z.string().min(1),
+  description: z.string().max(SUBTASK_DESCRIPTION_MAX).nullable(),
+});
+
+/**
+ * Writes a step's own document.
+ *
+ * Saved as it is typed, like a task's document, so it stays out of the
+ * activity feed for the same reason ticking a step does.
+ */
+export async function describeSubtask(
+  raw: z.input<typeof describeInput>,
+): Promise<ActionResult<TaskView>> {
+  return guarded(async () => {
+    const session = await requireSessionForAction();
+    const parsed = describeInput.safeParse(raw);
+    if (!parsed.success) return fail(await message("errors.subtask.invalid"));
+
+    const subtask = await assertSubtaskInWorkspace(parsed.data.id, session.workspace.id);
+    await assertCanEditTask(subtask.taskId, session.workspace.id, session.member.id);
+    await db.subtask.update({
+      where: { id: subtask.id },
+      data: { description: parsed.data.description?.trim() ? parsed.data.description : null },
     });
 
     return respond(subtask.taskId, session.workspace.id);

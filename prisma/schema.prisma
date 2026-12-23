@@ -861,12 +861,18 @@ model TaskDependency {
 /// which tasks are not really tasks. A step is a line with a checkbox, so this
 /// is a line with a checkbox.
 ///
+/// It can still need explaining. `description` is the step's own document —
+/// what "set up the staging database" actually involves — opened from the row,
+/// so a step can be spelled out without being promoted to a task.
+///
 /// `position` is sparse and hand-assignable, so a step can be dropped between
 /// two others without renumbering the rest.
 model Subtask {
   id               String     @id @default(cuid())
   taskId           String
   title            String
+  /// Markdown, in the same dialect as a task's document. Null until written.
+  description      String?
   done             Boolean    @default(false)
   position         Float      @default(0)
   /// When it was ticked. Kept so "finished this morning" stays true after a

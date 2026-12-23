@@ -14,6 +14,9 @@ export const MAX_SUBTASKS_PER_TASK = 100;
 
 export const SUBTASK_TITLE_MAX = 200;
 
+/** A step's own document. Room for a real brief, bounded like any text field. */
+export const SUBTASK_DESCRIPTION_MAX = 50_000;
+
 /**
  * List markup people paste without thinking: hyphen and bullet lists, numbered
  * lists, and Markdown checkboxes — including the ones already ticked, since a

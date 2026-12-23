@@ -195,11 +195,13 @@ export type TaskDependencyRef = {
  * One step on a task's checklist.
  *
  * A step is not a task — see the note on `Subtask` in schema.prisma — so this
- * carries a title and whether it is ticked, and nothing else.
+ * carries a title, whether it is ticked, and the document that explains it.
  */
 export type SubtaskRef = {
   id: string;
   title: string;
+  /** The step's own document, in Markdown. Null until someone writes one. */
+  description: string | null;
   done: boolean;
   position: number;
   /** Who is doing this step, or null when it is simply the task owner's. */

@@ -52,6 +52,7 @@ export type TaskSpaceRow = {
 export const subtaskSelect = {
   id: true,
   title: true,
+  description: true,
   done: true,
   position: true,
   actor: true,
@@ -72,6 +73,7 @@ export const subtaskSelect = {
 export type SubtaskRow = {
   id: string;
   title: string;
+  description: string | null;
   done: boolean;
   position: number;
   actor: StepActor | null;
@@ -131,6 +133,7 @@ export function toSubtaskRef(row: SubtaskRow, toMember: ToMember): SubtaskRef {
   return {
     id: row.id,
     title: row.title,
+    description: row.description,
     done: row.done,
     position: row.position,
     assignee: row.assignee ? toMember(row.assignee) : null,
