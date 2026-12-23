@@ -5,17 +5,23 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { approveProposal, rejectProposal } from "@/backend/actions/analysis";
 import {
+  NO_SPACE,
   TASK_PRIORITIES,
   type MemberSummary,
   type ProposalView,
+  type SpaceSummary,
   type TaskPriority,
+  type TaskStatus,
+  type TaskStatusDef,
 } from "@/shared/domain/types";
 import { evidenceMeta } from "@/shared/domain/labels";
 import { useT } from "@/frontend/i18n";
 import { cn } from "@/frontend/lib/utils";
 import { Avatar } from "@/frontend/components/ui/avatar";
-import { Badge } from "@/frontend/components/ui/badge";
+import { Badge, Dot } from "@/frontend/components/ui/badge";
 import { Button } from "@/frontend/components/ui/button";
+import { spaceDot } from "@/frontend/components/spaces/space-color";
+import { useStatusPresentation } from "@/frontend/components/tasks/status-meta";
 import { Checkbox, Tooltip } from "@/frontend/components/ui/feedback";
 import {
   Input,
@@ -28,6 +34,9 @@ import {
 
 const UNASSIGNED = "__unassigned__";
 
+/** Where an approved proposal lands: its section, and its starting status. */
+export type ProposalPlacement = { spaceId: string | null; status: TaskStatus };
+
 /**
  * One proposed task, awaiting a human decision.
  *
@@ -35,16 +44,29 @@ const UNASSIGNED = "__unassigned__";
  * actually heard. Every suggested value carries its evidence level, and the
  * owner field is pre-opened for editing whenever ownership was not confirmed —
  * the decision the model is least able to make is the one it asks about.
+ *
+ * Section and status carry no evidence level, because the model never
+ * suggests them: where a task belongs on the team's board is decided by the
+ * person approving it, here, rather than fixed up task by task afterwards.
  */
 export function ProposalCard({
   proposal,
   members,
+  spaces,
+  statuses,
   selected,
   onSelectedChange,
+  onPlacementChange,
   onResolved,
 }: {
   proposal: ProposalView;
   members: MemberSummary[];
+  /** The workspace's sections, to file the task into. */
+  spaces: SpaceSummary[];
+  /** The workspace's statuses, in board order; the first is where work starts. */
+  statuses: TaskStatusDef[];
+  /** Tells a page that approves several at once where this one should go. */
+  onPlacementChange?: (id: string, placement: ProposalPlacement) => void;
   selected?: boolean;
   onSelectedChange?: (selected: boolean) => void;
   onResolved: (id: string) => void;
@@ -55,6 +77,18 @@ export function ProposalCard({
   const [ownerId, setOwnerId] = useState(proposal.suggestedOwner?.id ?? UNASSIGNED);
   const [priority, setPriority] = useState<TaskPriority>(proposal.suggestedPriority);
   const [dueDate, setDueDate] = useState(proposal.suggestedDueDate ?? "");
+  const { meta: statusOf, all: allStatuses } = useStatusPresentation(statuses);
+  const [placement, setPlacement] = useState<ProposalPlacement>({
+    spaceId: null,
+    status: defaultStatus(statuses),
+  });
+  const space = spaces.find((s) => s.id === placement.spaceId) ?? null;
+
+  function place(change: Partial<ProposalPlacement>) {
+    const next = { ...placement, ...change };
+    setPlacement(next);
+    onPlacementChange?.(proposal.id, next);
+  }
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
   const [editing, setEditing] = useState(false);
 
@@ -75,6 +109,8 @@ export function ProposalCard({
       ownerMemberId: ownerId === UNASSIGNED ? null : ownerId,
       priority,
       dueDate: dueDate || null,
+      spaceId: placement.spaceId,
+      status: placement.status,
     });
     setBusy(null);
     if (!result.ok) {
@@ -254,6 +290,55 @@ export function ProposalCard({
             className="h-7 text-xs"
           />
         </SuggestedField>
+
+        {spaces.length > 0 && (
+          <PlacementField label={t("spaces.field")}>
+            <Select
+              value={placement.spaceId ?? NO_SPACE}
+              onValueChange={(value) => place({ spaceId: value === NO_SPACE ? null : value })}
+            >
+              <SelectTrigger size="sm" className="w-full">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {space && (
+                    <span
+                      className={cn("h-2 w-2 shrink-0 rounded-full", spaceDot(space.colorToken))}
+                    />
+                  )}
+                  <span className="truncate">{space?.name ?? t("spaces.unfiled")}</span>
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_SPACE}>{t("spaces.unfiled")}</SelectItem>
+                {spaces.map((option) => (
+                  <SelectItem key={option.id} value={option.id}>
+                    {option.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </PlacementField>
+        )}
+
+        <PlacementField label={t("detail.property.status")}>
+          <Select
+            value={placement.status}
+            onValueChange={(value) => place({ status: value as TaskStatus })}
+          >
+            <SelectTrigger size="sm" className="w-full">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Dot tone={statusOf(placement.status).tone} />
+                <span className="truncate">{statusOf(placement.status).label}</span>
+              </span>
+            </SelectTrigger>
+            <SelectContent>
+              {allStatuses.map((status) => (
+                <SelectItem key={status.key} value={status.key}>
+                  {status.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </PlacementField>
       </div>
 
       {(proposal.blockers.length > 0 || proposal.dependsOnTitles.length > 0) && (
@@ -302,6 +387,22 @@ export function ProposalCard({
         </Button>
       </div>
     </article>
+  );
+}
+
+/** The status a new task starts in: "To do" where the team still has it. */
+export function defaultStatus(statuses: TaskStatusDef[]): TaskStatus {
+  return statuses.some((status) => status.key === "TODO") ? "TODO" : (statuses[0]?.key ?? "TODO");
+}
+
+/** A field the reviewer decides outright, so it has no evidence badge. */
+function PlacementField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-1">
+      {/* As tall as a label with a badge beside it, so the row lines up. */}
+      <span className="flex min-h-[1.125rem] items-center text-2xs text-text-muted">{label}</span>
+      {children}
+    </div>
   );
 }
 

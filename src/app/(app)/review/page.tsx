@@ -4,6 +4,8 @@ import { connection } from "next/server";
 import { requireSession } from "@/backend/auth/guards";
 import { getTranslator } from "@/backend/i18n/locale";
 import { listAnalyses } from "@/backend/data/meetings";
+import { listSpaces } from "@/backend/data/spaces";
+import { listStatuses } from "@/backend/data/statuses";
 import { isAiConfigured } from "@/backend/ai/extract";
 import { isSpeechConfigured } from "@/backend/speech/elevenlabs";
 import { ReviewView } from "@/frontend/components/review/review-view";
@@ -30,12 +32,18 @@ async function ReviewData() {
   await connection();
   const now = new Date();
   const session = await requireSession();
-  const analyses = await listAnalyses(session.workspace.id);
+  const [analyses, spaces, statuses] = await Promise.all([
+    listAnalyses(session.workspace.id),
+    listSpaces(session.workspace.id),
+    listStatuses(session.workspace.id),
+  ]);
 
   return (
     <ReviewView
       analyses={analyses}
       members={session.workspace.members}
+      spaces={spaces}
+      statuses={statuses}
       aiConfigured={isAiConfigured()}
       speechConfigured={isSpeechConfigured()}
       serverNow={now.toISOString()}

@@ -26,6 +26,7 @@ import type {
   MeetingStatus,
   MeetingView,
   MemberSummary,
+  SpaceSummary,
   TaskStatusDef,
   TaskView,
 } from "@/shared/domain/types";
@@ -67,6 +68,7 @@ export function MeetingDetail({
   analysis: initialAnalysis,
   tasks,
   statuses,
+  spaces,
   members,
   aiConfigured,
   speechConfigured,
@@ -77,6 +79,8 @@ export function MeetingDetail({
   tasks: TaskView[];
   /** The workspace's statuses, so the task list can colour its dots. */
   statuses: TaskStatusDef[];
+  /** The workspace's sections, so a proposal can be filed as it is approved. */
+  spaces: SpaceSummary[];
   members: MemberSummary[];
   aiConfigured: boolean;
   /** Whether call recordings can be transcribed (ELEVENLABS_API_KEY is set). */
@@ -493,6 +497,8 @@ export function MeetingDetail({
               key={proposal.id}
               proposal={proposal}
               members={members}
+              spaces={spaces}
+              statuses={statuses}
               onResolved={(id) => setResolved((prev) => new Set(prev).add(id))}
             />
           ))}

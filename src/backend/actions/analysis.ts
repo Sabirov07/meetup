@@ -4,9 +4,16 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import Anthropic from "@anthropic-ai/sdk";
 import { db } from "@/backend/db";
-import { assertMeetingInWorkspace, requireSessionForAction } from "@/backend/auth/guards";
+import {
+  assertMeetingInWorkspace,
+  assertSpaceInWorkspace,
+  requireSessionForAction,
+} from "@/backend/auth/guards";
 import { getMeeting } from "@/backend/data/meetings";
+import { listStatuses } from "@/backend/data/statuses";
 import { getTask } from "@/backend/data/tasks";
+import { isRetiredProcessStatus } from "@/shared/domain/process";
+import { isValidStatus } from "@/shared/domain/statuses";
 import { AiNotConfiguredError, analyseTranscript, isAiConfigured } from "@/backend/ai/extract";
 import { describeApiKey } from "@/backend/ai/client";
 import {
@@ -177,6 +184,10 @@ const approveInput = z.object({
   priority: z.enum(TASK_PRIORITIES).optional(),
   category: z.enum(TASK_CATEGORIES).optional(),
   dueDate: z.string().nullable().optional(),
+  /** The section the task is filed in. Absent or null leaves it unfiled. */
+  spaceId: z.string().min(1).nullable().optional(),
+  /** One of the workspace's statuses. Absent starts it where new work starts. */
+  status: z.string().min(1).max(60).optional(),
 });
 
 export type ApproveProposalInput = z.input<typeof approveInput>;
@@ -232,6 +243,17 @@ export async function approveProposal(
     const dueDateValue =
       input.dueDate !== undefined ? input.dueDate : proposal.suggestedDueDate;
 
+    // Where the task lands is the reviewer's call, made on the card: the
+    // model heard a conversation, not the team's board.
+    if (input.spaceId) await assertSpaceInWorkspace(input.spaceId, session.workspace.id);
+    const status = input.status ?? "TODO";
+    if (
+      isRetiredProcessStatus(status) ||
+      !isValidStatus(await listStatuses(session.workspace.id), status)
+    ) {
+      return fail(await message("errors.status.gone"));
+    }
+
     const task = await db.task.create({
       data: {
         workspaceId: session.workspace.id,
@@ -240,7 +262,9 @@ export async function approveProposal(
           input.description !== undefined ? input.description : proposal.description,
         ownerMemberId,
         creatorMemberId: session.member.id,
-        status: "TODO",
+        spaceId: input.spaceId ?? null,
+        status,
+        completedAt: status === "COMPLETED" ? new Date() : null,
         priority: input.priority ?? proposal.suggestedPriority,
         category: input.category ?? proposal.category,
         labels: proposal.labels,
@@ -339,16 +363,23 @@ export async function rejectProposal(proposalId: string): Promise<ActionResult<u
   });
 }
 
-/** Approves several proposals as they stand. Returns how many succeeded. */
+/**
+ * Approves several proposals as the model wrote them, each filed where its
+ * card said it should go. Returns how many succeeded.
+ */
 export async function approveProposals(
-  proposalIds: string[],
+  items: { proposalId: string; spaceId?: string | null; status?: string }[],
 ): Promise<ActionResult<{ approved: number; failed: number }>> {
   return guarded(async () => {
     await requireSessionForAction();
     let approved = 0;
     let failed = 0;
-    for (const id of proposalIds.slice(0, 50)) {
-      const result = await approveProposal({ proposalId: id });
+    for (const item of items.slice(0, 50)) {
+      const result = await approveProposal({
+        proposalId: item.proposalId,
+        spaceId: item.spaceId,
+        status: item.status,
+      });
       if (result.ok) approved++;
       else failed++;
     }

@@ -5,13 +5,18 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { approveProposals } from "@/backend/actions/analysis";
-import type { AnalysisView, MemberSummary } from "@/shared/domain/types";
+import type {
+  AnalysisView,
+  MemberSummary,
+  SpaceSummary,
+  TaskStatusDef,
+} from "@/shared/domain/types";
 import { evidenceMeta, transcriptStatusMeta } from "@/shared/domain/labels";
 import { useI18n, useTx } from "@/frontend/i18n";
 import { Badge, Count } from "@/frontend/components/ui/badge";
 import { Button } from "@/frontend/components/ui/button";
 import { Checkbox, EmptyState, Tooltip } from "@/frontend/components/ui/feedback";
-import { ProposalCard } from "./proposal-card";
+import { ProposalCard, type ProposalPlacement } from "./proposal-card";
 import { UploadCallDialog } from "./upload-call-dialog";
 
 /**
@@ -24,18 +29,25 @@ import { UploadCallDialog } from "./upload-call-dialog";
 export function ReviewView({
   analyses: initial,
   members,
+  spaces,
+  statuses,
   aiConfigured,
   speechConfigured,
   serverNow,
 }: {
   analyses: AnalysisView[];
   members: MemberSummary[];
+  /** Sections and statuses, so each proposal can be filed as it is approved. */
+  spaces: SpaceSummary[];
+  statuses: TaskStatusDef[];
   aiConfigured: boolean;
   /** Whether call recordings can be transcribed (ELEVENLABS_API_KEY is set). */
   speechConfigured: boolean;
   serverNow: string;
 }) {
   const [uploadOpen, setUploadOpen] = useState(false);
+  /** Where each card says its task should go, for approving several at once. */
+  const [placements, setPlacements] = useState<Record<string, ProposalPlacement>>({});
   const [resolved, setResolved] = useState<Set<string>>(new Set());
   const { t, f } = useI18n();
   const tx = useTx();
@@ -73,7 +85,9 @@ export function ReviewView({
     if (selected.size === 0) return;
     setBulkBusy(true);
     const ids = [...selected];
-    const result = await approveProposals(ids);
+    const result = await approveProposals(
+      ids.map((proposalId) => ({ proposalId, ...placements[proposalId] })),
+    );
     setBulkBusy(false);
 
     if (!result.ok) {
@@ -336,6 +350,11 @@ export function ReviewView({
                     key={proposal.id}
                     proposal={proposal}
                     members={members}
+                    spaces={spaces}
+                    statuses={statuses}
+                    onPlacementChange={(id, placement) =>
+                      setPlacements((prev) => ({ ...prev, [id]: placement }))
+                    }
                     selected={selected.has(proposal.id)}
                     onSelectedChange={(value) =>
                       setSelected((prev) => {
