@@ -13,6 +13,8 @@ import {
   Heading5,
   Heading6,
   ImagePlus,
+  IndentDecrease,
+  IndentIncrease,
   Italic,
   Link2,
   List,
@@ -493,6 +495,18 @@ export function DocEditor({
           icon={ListChecks}
           active={block === "check"}
           onClick={() => apply(setBlockKind(value, readSelection(), "check"))}
+        />
+        {/* Tab and Shift-Tab do the same, but a phone has no Tab key and
+            nothing on screen said a list could be nested at all. */}
+        <ToolButton
+          label="doc.toolbar.indent"
+          icon={IndentIncrease}
+          onClick={() => apply(indentLines(value, readSelection(), "in"))}
+        />
+        <ToolButton
+          label="doc.toolbar.outdent"
+          icon={IndentDecrease}
+          onClick={() => apply(indentLines(value, readSelection(), "out"))}
         />
         <ToolButton
           label="doc.toolbar.quote"

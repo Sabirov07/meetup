@@ -82,6 +82,8 @@ export const doc = {
   "doc.toolbar.bullet": ["Bulleted list", "Список с точками"],
   "doc.toolbar.ordered": ["Numbered list", "Нумерованный список"],
   "doc.toolbar.check": ["Checklist", "Чек-лист"],
+  "doc.toolbar.indent": ["Nest one level deeper  Tab", "Вложить на уровень глубже  Tab"],
+  "doc.toolbar.outdent": ["Move one level up  ⇧Tab", "Поднять на уровень выше  ⇧Tab"],
   "doc.toolbar.quote": ["Quote", "Цитата"],
   "doc.toolbar.codeBlock": ["Code block", "Блок кода"],
   "doc.toolbar.divider": ["Divider", "Разделитель"],

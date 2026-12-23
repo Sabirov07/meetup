@@ -207,8 +207,14 @@ function readList(lines: string[], from: number): { block: DocBlock; next: numbe
     counters.length = depth + 1;
     let number = 0;
     if (marker === "ordered") {
-      // A list that starts at 3 keeps 3; one that continues counts on.
-      number = counters[depth] ? counters[depth] + 1 : Number(orderedMatch![2]);
+      // A list that starts at 3 keeps 3; one that continues counts on. A
+      // nested one always starts at 1: its first line is usually a line that
+      // was indented, still carrying the number it had a level up.
+      number = counters[depth]
+        ? counters[depth] + 1
+        : depth > 0
+          ? 1
+          : Number(orderedMatch![2]);
       counters[depth] = number;
     } else {
       counters[depth] = 0;
